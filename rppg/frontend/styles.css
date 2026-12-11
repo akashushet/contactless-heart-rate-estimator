@@ -1,0 +1,220 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, #160a10 0%, #090d17 50%, #04060b 100%);
+  color: #f8fafc;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+#hero-root {
+  position: relative;
+  width: 100%;
+  height: 720px;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: radial-gradient(circle at 50% 46%, rgba(136, 19, 55, 0.14) 0%, rgba(9, 13, 24, 0.96) 54%, #04060b 100%);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), inset 0 0 90px rgba(136, 19, 55, 0.08);
+}
+
+#scene-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+#scene-canvas:active {
+  cursor: grabbing;
+}
+
+/* Fallback anatomical heart visual when GLB or WebGL is unavailable */
+#fallback-heart-wrap {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+#fallback-heart-wrap.active {
+  display: flex;
+}
+
+#fallback-heart-img {
+  width: min(390px, 70vw);
+  height: min(390px, 70vw);
+  object-fit: cover;
+  border-radius: 50%;
+  opacity: 0.92;
+  filter: drop-shadow(0 0 36px rgba(159, 18, 57, 0.42));
+  animation: cardiac-idle 1.05s ease-in-out infinite;
+}
+
+@keyframes cardiac-idle {
+  0%, 100% { transform: scale(1.00); }
+  16% { transform: scale(1.028); }
+  32% { transform: scale(1.008); }
+  45% { transform: scale(1.018); }
+  70% { transform: scale(1.00); }
+}
+
+.hero-overlay {
+  position: relative;
+  z-index: 4;
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 26px 32px;
+  pointer-events: none;
+}
+
+.hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.brand-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(225, 29, 72, 0.30);
+  backdrop-filter: blur(12px);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: #fecdd3;
+}
+
+.pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e11d48;
+  box-shadow: 0 0 10px rgba(225, 29, 72, 0.75);
+}
+
+.status-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.status-badge {
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.60);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  backdrop-filter: blur(12px);
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.hint-badge {
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(10px);
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.hero-bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.hero-title-block {
+  max-width: 590px;
+}
+
+.hero-kicker {
+  font-size: 11.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #fda4af;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+h1.hero-heading {
+  font-size: clamp(1.7rem, 3.3vw, 2.7rem);
+  line-height: 1.08;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+  text-shadow: 0 6px 32px rgba(0, 0, 0, 0.8);
+}
+
+.hero-subtitle {
+  margin-top: 9px;
+  font-size: 0.94rem;
+  line-height: 1.48;
+  color: #cbd5e1;
+  max-width: 520px;
+}
+
+.hero-cta-wrap {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+#enter-dashboard-btn {
+  appearance: none;
+  border: 1px solid rgba(244, 63, 94, 0.48);
+  background: linear-gradient(135deg, rgba(190, 18, 60, 0.88), rgba(136, 19, 55, 0.92));
+  color: #ffffff;
+  font-size: 0.93rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 12px 24px;
+  border-radius: 999px;
+  cursor: pointer;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 28px rgba(159, 18, 57, 0.34);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+#enter-dashboard-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(190, 18, 60, 0.48);
+}
+
+@media (max-width: 720px) {
+  #hero-root {
+    height: 560px;
+  }
+  .hero-overlay {
+    padding: 18px 20px;
+  }
+  .hint-badge {
+    display: none;
+  }
+}

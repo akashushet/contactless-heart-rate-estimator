@@ -1,0 +1,119 @@
+[
+  {
+    "appointment_id": "APT-20261210-226EF",
+    "room_id": "pulse-telemed-57db9d5e4e",
+    "patient_name": "hh",
+    "patient_id": "55",
+    "doctor_id": "DR-DEMO-01",
+    "doctor_name": "Dr. Aarav Menon (Demo)",
+    "specialty": "General Physician",
+    "clinic": "Pulse Virtual Primary Care Clinic (Demo)",
+    "appointment_date": "2026-12-10",
+    "time_slot": "09:00 AM",
+    "consultation_type": "Video Consultation + rPPG Screening",
+    "patient_intake": "Resting",
+    "symptoms": [
+      "Shortness of Breath"
+    ],
+    "patient_notes": "nothing",
+    "status": "Waiting Room Open",
+    "created_at": "2026-12-10 00:28:55",
+    "updated_at": "2026-12-10 00:33:45",
+    "snapshots": [],
+    "chat_messages": [],
+    "demo_messages": [],
+    "doctor_observations": "",
+    "recommendations": "",
+    "screening_summary": null
+  },
+  {
+    "appointment_id": "APT-20261210-2B8F9",
+    "room_id": "pulse-telemed-2be2a9b3ff",
+    "patient_name": "akash",
+    "patient_id": "88",
+    "doctor_id": "DR-DEMO-01",
+    "doctor_name": "Dr. Aarav Menon (Demo)",
+    "specialty": "General Physician",
+    "clinic": "Pulse Virtual Primary Care Clinic (Demo)",
+    "appointment_date": "2026-12-10",
+    "time_slot": "10:30 AM",
+    "consultation_type": "Video Consultation + rPPG Screening",
+    "patient_intake": "Resting",
+    "symptoms": [
+      "Chest Discomfort"
+    ],
+    "patient_notes": "nn",
+    "status": "Confirmed",
+    "created_at": "2026-12-10 00:44:54",
+    "updated_at": "2026-12-10 00:44:54",
+    "snapshots": [],
+    "chat_messages": [],
+    "demo_messages": [],
+    "doctor_observations": "",
+    "recommendations": "",
+    "screening_summary": null
+  },
+  {
+    "appointment_id": "APT-20261210-111BE",
+    "room_id": "pulse-telemed-ae3dc19894",
+    "patient_name": "dfg",
+    "patient_id": "798",
+    "doctor_id": "DR-DEMO-03",
+    "doctor_name": "Dr. Kabir Sethi (Demo)",
+    "specialty": "Pulmonologist",
+    "clinic": "RespiraCare Telehealth Institute (Demo)",
+    "appointment_date": "2026-12-10",
+    "time_slot": "10:00 AM",
+    "consultation_type": "Video Consultation + rPPG Screening",
+    "patient_intake": "Resting",
+    "symptoms": [
+      "Dizziness"
+    ],
+    "patient_notes": "",
+    "status": "Confirmed",
+    "created_at": "2026-12-10 00:58:11",
+    "updated_at": "2026-12-10 01:01:57",
+    "snapshots": [
+      {
+        "appointment_id": "APT-20261210-111BE",
+        "timestamp": "2026-12-10 01:01:57",
+        "bpm": null,
+        "signal_quality_pct": 0.0,
+        "signal_quality_status": "Poor",
+        "snr_db": null
+      }
+    ],
+    "chat_messages": [],
+    "demo_messages": [],
+    "doctor_observations": "",
+    "recommendations": "",
+    "screening_summary": null
+  },
+  {
+    "appointment_id": "APT-20261210-84E82",
+    "room_id": "pulse-telemed-440ed94481",
+    "patient_name": "TFTYF",
+    "patient_id": "786",
+    "doctor_id": "DR-DEMO-01",
+    "doctor_name": "Dr. Aarav Menon (Demo)",
+    "specialty": "General Physician",
+    "clinic": "Pulse Virtual Primary Care Clinic (Demo)",
+    "appointment_date": "2026-12-10",
+    "time_slot": "03:30 PM",
+    "consultation_type": "Video Consultation + rPPG Screening",
+    "patient_intake": "Resting",
+    "symptoms": [
+      "Fatigue"
+    ],
+    "patient_notes": "",
+    "status": "Confirmed",
+    "created_at": "2026-12-10 01:37:37",
+    "updated_at": "2026-12-10 01:37:37",
+    "snapshots": [],
+    "chat_messages": [],
+    "demo_messages": [],
+    "doctor_observations": "",
+    "recommendations": "",
+    "screening_summary": null
+  }
+]

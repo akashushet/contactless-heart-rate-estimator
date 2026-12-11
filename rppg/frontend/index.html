@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PULSE – Contactless Heart Intelligence</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="hero-root">
+      <canvas id="scene-canvas"></canvas>
+
+      <div id="fallback-heart-wrap">
+        <img id="fallback-heart-img" src="./assets/heart_ref.jpg" alt="Anatomical heart reference" />
+      </div>
+
+      <div class="hero-overlay">
+        <div class="hero-top">
+          <div class="brand-pill">
+            <span class="pulse-dot"></span>
+            <span>PULSE rPPG ENGINE</span>
+          </div>
+          <div class="status-group">
+            <div class="hint-badge">Drag to rotate &bull; Scroll to zoom &bull; Double-click to reset</div>
+            <div id="hero-status-badge" class="status-badge">
+              Anatomical Heart &bull; Physiological Cycle (60 BPM)
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-bottom">
+          <div class="hero-title-block">
+            <div class="hero-kicker">Remote Photoplethysmography</div>
+            <h1 class="hero-heading">PULSE – Contactless Heart Intelligence</h1>
+            <p class="hero-subtitle">
+              Real-time camera-based cardiac waveform extraction using MediaPipe facial ROIs,
+              smoothness-priors detrending, and harmonic spectral estimation.
+            </p>
+          </div>
+          <div class="hero-cta-wrap">
+            <button id="enter-dashboard-btn" type="button">
+              Enter Dashboard &darr;
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./hero.js"></script>
+  </body>
+</html>

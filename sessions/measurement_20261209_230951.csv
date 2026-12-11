@@ -1,0 +1,70 @@
+section,key_or_index,value_1,value_2,value_3,value_4
+summary,status,completed,,,
+summary,final_bpm,56.69,56.25,57.57,Medium
+summary,durations_s,21.56,60.07,,"57 BPM, range 56-58"
+segment,index,clean_range_s,bpm,method_roi,snr_db_kept
+segment,0,0.0-10.0,56.25,GREEN/right_cheek,0.48 (kept=True)
+segment,1,5.0-15.0,56.69,CHROM/right_cheek,1.71 (kept=True)
+segment,2,10.0-20.0,57.57,GREEN/right_cheek,8.64 (kept=True)
+timeline,timestamp_s,elapsed_recording_s,bpm,raw_bpm,confidence,snr_db,chosen_method,chosen_roi,guidance_state,guidance_message,lighting_state,face_brightness,face_contrast,noise_level,unevenness,flicker_detected,flicker_freq_hz,motion_state,unstable_pct
+timeline,0.0,0.0,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,99.42,26.27,1.977,0.1655,False,,stable,0.0
+timeline,1.025,1.025,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,103.71,26.17,0.988,0.2904,False,,excessive_rotation,44.0
+timeline,2.034,2.034,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,90.88,24.04,0.741,0.3256,False,,excessive_rotation,58.82
+timeline,3.041,3.041,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,86.33,23.84,0.741,0.3351,False,,excessive_rotation,72.73
+timeline,4.049,4.049,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,81.7,25.04,0.741,0.4901,False,,excessive_rotation,79.61
+timeline,5.058,5.058,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,82.63,22.94,0.741,0.4177,False,,excessive_rotation,83.72
+timeline,6.065,6.065,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,86.21,25.23,0.741,0.4348,False,,excessive_rotation,86.45
+timeline,7.073,7.073,,,0.0,,,,face_too_small,Move closer to the camera.,dim,64.64,18.28,0.741,0.6386,False,,excessive_rotation,88.4
+timeline,8.097,8.097,,,0.0,,,,face_too_small,Move closer to the camera.,good,110.61,25.64,0.988,0.4398,False,,excessive_rotation,89.86
+timeline,9.106,9.106,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,good,111.85,30.42,0.988,0.1675,False,,excessive_rotation,90.95
+timeline,10.113,10.113,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,uneven,70.56,22.89,0.494,0.678,False,,excessive_rotation,89.92
+timeline,11.123,11.123,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,84.8,22.48,0.494,0.116,False,,excessive_rotation,90.14
+timeline,12.128,12.128,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,88.79,22.65,0.494,0.1021,False,,excessive_rotation,90.29
+timeline,13.137,13.137,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,good,96.64,31.23,0.741,0.485,False,,excessive_rotation,90.72
+timeline,14.145,14.145,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,no_face,0.0,0.0,0.0,0.0,False,,no_face,91.41
+timeline,15.153,15.153,,,0.0,,,,no_face,I can't see your face. Look at the camera.,no_face,0.0,0.0,0.0,0.0,False,,no_face,91.99
+timeline,16.161,16.161,,,0.0,,,,no_face,I can't see your face. Look at the camera.,no_face,0.0,0.0,0.0,0.0,False,,no_face,92.72
+timeline,17.169,17.169,,,0.0,,,,head_turned,Face the camera straight.,good,71.08,22.71,0.741,0.6215,False,,excessive_rotation,96.13
+timeline,18.177,18.177,,,0.0,,,,head_turned,Face the camera straight.,no_face,0.0,0.0,0.0,0.0,False,,no_face,97.58
+timeline,19.184,19.184,,,0.0,,,,no_face,I can't see your face. Look at the camera.,uneven,76.11,34.6,0.741,0.8106,False,,excessive_rotation,97.58
+timeline,20.192,20.192,,,0.0,,,,no_face,I can't see your face. Look at the camera.,good,94.31,29.42,0.741,0.3816,False,,unstable,97.34
+timeline,21.217,21.217,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,good,98.46,31.2,0.741,0.3651,False,,unstable,97.34
+timeline,22.225,22.225,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,good,109.33,28.41,0.741,0.2266,False,,unstable,97.34
+timeline,23.233,23.233,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,good,109.64,28.45,0.741,0.1656,False,,unstable,94.43
+timeline,24.241,24.241,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,good,107.27,30.69,0.741,0.208,False,,unstable,91.0
+timeline,25.249,25.249,,,0.0,,,,no_face,I can't see your face. Look at the camera.,good,109.58,28.31,0.988,0.2592,False,,unstable,91.02
+timeline,26.258,26.258,,,0.0,,,,no_face,I can't see your face. Look at the camera.,uneven,114.14,31.99,0.741,0.7041,False,,unstable,89.49
+timeline,27.264,27.264,,,0.0,,,,face_too_small,Move closer to the camera.,uneven,69.12,23.45,0.494,0.7372,False,,unstable,88.48
+timeline,28.273,28.273,,,0.0,,,,face_too_small,Move closer to the camera.,good,76.61,29.34,0.741,0.616,False,,unstable,88.75
+timeline,29.281,29.281,,,0.0,,,,face_off_center,Move to the centre of the frame.,no_face,0.0,0.0,0.0,0.0,False,,no_face,89.02
+timeline,30.289,30.289,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,101.8,26.25,0.988,0.309,False,,unstable,88.94
+timeline,31.297,31.297,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,good,108.66,28.35,0.988,0.0659,False,,unstable,88.89
+timeline,32.305,32.305,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,good,111.33,27.63,0.988,0.1777,False,,unstable,88.89
+timeline,33.329,33.329,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,good,107.22,28.0,0.741,0.1948,False,,unstable,88.89
+timeline,34.337,34.337,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,104.49,29.68,0.741,0.3022,False,,unstable,88.61
+timeline,35.344,35.344,,,0.0,,,,face_off_center,Move to the centre of the frame.,uneven,71.42,21.65,0.494,0.683,False,,unstable,88.59
+timeline,36.353,36.353,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,good,108.63,27.24,0.741,0.4348,False,,unstable,88.06
+timeline,37.36,37.36,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,73.76,26.93,0.741,0.7987,False,,unstable,88.03
+timeline,38.368,38.368,,,0.0,,,,face_too_small,Move closer to the camera.,good,106.12,27.97,0.741,0.3667,False,,unstable,88.03
+timeline,39.377,39.377,,,0.0,,,,face_too_small,Move closer to the camera.,good,108.96,26.72,0.988,0.4526,False,,unstable,91.07
+timeline,40.385,40.385,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,good,112.91,27.01,0.741,0.3508,False,,unstable,94.57
+timeline,41.394,41.394,,,0.0,,,,too_much_movement,Please hold still and keep your head steady.,good,108.56,25.52,0.988,0.3514,False,,unstable,94.54
+timeline,42.4,42.4,,,0.0,,,,multiple_faces,Only one person in the frame,good,86.68,24.01,0.741,0.6081,False,,unstable,95.04
+timeline,43.408,43.408,,,0.0,,,,multiple_faces,Only one person in the frame,good,91.65,26.83,0.741,0.6051,False,,unstable,92.29
+timeline,44.417,44.417,,,0.0,,,,multiple_faces,Only one person in the frame,good,108.04,27.99,0.741,0.4768,False,,unstable,88.22
+timeline,45.425,45.425,,,0.0,,,,multiple_faces,Only one person in the frame,good,106.78,28.36,0.741,0.4439,False,,unstable,83.42
+timeline,46.449,46.449,,,0.0,,,,multiple_faces,Only one person in the frame,good,108.36,28.61,0.741,0.4393,False,,unstable,77.89
+timeline,47.459,47.459,,,0.0,,,,multiple_faces,Only one person in the frame,good,108.71,28.65,0.741,0.445,False,,unstable,72.75
+timeline,48.466,48.466,,,0.0,,,,multiple_faces,Only one person in the frame,good,105.89,28.49,0.741,0.461,False,,excessive_rotation,66.92
+timeline,49.472,49.472,,,0.0,,,,multiple_faces,Only one person in the frame,good,97.96,27.5,0.741,0.5006,False,,excessive_rotation,62.12
+timeline,50.481,50.481,,,0.0,,,,multiple_faces,Only one person in the frame,good,96.85,28.09,0.741,0.5374,False,,excessive_rotation,58.33
+timeline,51.488,51.488,,,0.0,,,,multiple_faces,Only one person in the frame,good,97.49,28.28,0.741,0.5305,False,,excessive_rotation,53.94
+timeline,52.497,52.497,,,0.0,,,,multiple_faces,Only one person in the frame,good,97.38,28.19,0.741,0.5304,False,,excessive_rotation,50.13
+timeline,53.505,53.505,,,0.0,,,,multiple_faces,Only one person in the frame,good,99.43,28.82,0.741,0.5321,False,,excessive_rotation,45.27
+timeline,54.512,54.512,,,0.0,,,,multiple_faces,Only one person in the frame,good,98.11,28.69,0.741,0.5511,False,,excessive_rotation,40.77
+timeline,55.52,55.52,,,0.0,,,,multiple_faces,Only one person in the frame,good,97.98,28.79,0.741,0.5355,False,,excessive_rotation,34.46
+timeline,56.528,56.528,,,0.0,,,,multiple_faces,Only one person in the frame,good,98.48,28.75,0.741,0.5298,False,,excessive_rotation,27.79
+timeline,57.537,57.537,,,0.0,,,,multiple_faces,Only one person in the frame,good,97.26,29.01,0.741,0.5446,False,,excessive_rotation,21.56
+timeline,58.56,58.56,58.66,58.66,0.4188,0.68,GREEN,right_cheek,multiple_faces,Only one person in the frame,good,99.11,28.81,0.741,0.5227,False,,stable,18.28
+timeline,59.569,59.569,58.37,57.83,0.5254,1.754,GREEN,right_cheek,multiple_faces,Only one person in the frame,good,98.38,28.96,0.741,0.539,False,,stable,16.93
+timeline,60.072,60.072,58.02,57.37,0.6116,2.636,GREEN,right_cheek,multiple_faces,Only one person in the frame,good,98.38,28.96,0.741,0.539,False,,stable,16.44

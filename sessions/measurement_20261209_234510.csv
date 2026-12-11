@@ -1,0 +1,72 @@
+section,key_or_index,value_1,value_2,value_3,value_4
+summary,status,completed,,,
+summary,final_bpm,59.33,50.98,74.71,Low
+summary,durations_s,30.00,39.10,,"59 BPM, range 51-75"
+segment,index,clean_range_s,bpm,method_roi,snr_db_kept
+segment,0,0.0-10.0,61.52,CHROM/forehead,2.09 (kept=True)
+segment,1,5.0-15.0,53.61,POS/right_cheek,4.40 (kept=True)
+segment,2,10.0-20.0,74.71,POS/forehead,2.54 (kept=True)
+segment,3,15.0-25.0,59.33,POS/right_cheek,0.46 (kept=True)
+segment,4,20.0-30.0,50.98,POS/forehead,2.74 (kept=True)
+timeline,timestamp_s,elapsed_recording_s,bpm,raw_bpm,confidence,snr_db,chosen_method,chosen_roi,guidance_state,guidance_message,lighting_state,face_brightness,face_contrast,noise_level,unevenness,flicker_detected,flicker_freq_hz,motion_state,unstable_pct
+timeline,0.0,0.0,,,0.0,,,,no_face,I can't see your face. Look at the camera.,no_face,0.0,0.0,0.0,0.0,False,,no_face,100.0
+timeline,1.001,1.001,,,0.0,,,,no_face,I can't see your face. Look at the camera.,uneven,79.11,32.47,0.494,1.0226,False,,excessive_rotation,28.0
+timeline,2.008,2.008,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,95.18,34.32,0.494,0.873,False,,excessive_rotation,25.49
+timeline,3.016,3.016,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,95.49,34.4,0.494,0.8818,True,0.97,stable,16.88
+timeline,4.024,4.024,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,93.07,34.44,0.494,0.9161,True,1.14,stable,14.42
+timeline,5.032,5.032,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,93.76,34.41,0.494,0.8994,True,1.14,stable,11.54
+timeline,6.041,6.041,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,94.74,34.56,0.494,0.8945,True,1.14,stable,9.62
+timeline,7.049,7.049,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,94.91,34.6,0.494,0.8998,True,1.14,stable,14.36
+timeline,8.057,8.057,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,94.32,34.19,0.741,0.9129,True,1.14,excessive_rotation,21.26
+timeline,9.064,9.064,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,95.26,34.92,0.494,0.9407,True,1.14,excessive_rotation,21.03
+timeline,10.088,10.088,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,94.81,34.91,0.494,0.907,True,0.73,excessive_rotation,21.24
+timeline,11.096,11.096,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,95.68,34.85,0.494,0.8927,True,0.76,stable,19.79
+timeline,12.104,12.104,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,93.84,34.73,0.494,0.97,True,0.79,stable,18.18
+timeline,13.112,13.112,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,96.25,34.93,0.494,0.907,False,,stable,16.82
+timeline,14.12,14.12,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,94.62,34.91,0.494,0.9535,False,,stable,15.64
+timeline,15.129,15.129,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,93.79,34.94,0.494,0.969,False,,stable,14.58
+timeline,16.136,16.136,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,98.13,34.51,0.494,0.8267,False,,stable,13.45
+timeline,17.144,17.144,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,93.63,34.95,0.494,0.9563,False,,stable,12.22
+timeline,18.152,18.152,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,93.97,35.04,0.494,0.971,False,,stable,10.81
+timeline,19.16,19.16,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,95.48,35.05,0.494,0.9229,False,,stable,11.08
+timeline,20.169,20.169,,,0.0,,,,no_face,I can't see your face. Look at the camera.,uneven,60.96,23.81,0.494,0.8052,False,,stable,15.1
+timeline,21.176,21.176,,,0.0,,,,no_face,I can't see your face. Look at the camera.,uneven,79.98,31.62,0.741,0.9797,False,,stable,19.85
+timeline,22.184,22.184,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,89.32,32.52,0.494,0.9454,False,,excessive_rotation,25.81
+timeline,23.209,23.209,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,86.55,30.81,0.494,0.8494,False,,excessive_rotation,24.07
+timeline,24.216,24.216,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,90.79,33.5,0.494,0.9568,False,,excessive_rotation,21.53
+timeline,25.225,25.225,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,93.59,33.79,0.494,0.92,False,,excessive_rotation,20.3
+timeline,26.232,26.232,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,93.27,33.81,0.494,0.9424,False,,stable,18.81
+timeline,27.24,27.24,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,93.39,33.7,0.494,0.95,False,,stable,18.47
+timeline,28.248,28.248,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,92.39,33.65,0.494,0.9463,False,,stable,18.47
+timeline,29.257,29.257,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,89.15,33.21,0.494,1.0002,False,,excessive_rotation,21.18
+timeline,30.264,30.264,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,91.88,33.23,0.494,0.9568,False,,excessive_rotation,21.92
+timeline,31.272,31.272,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,91.01,33.45,0.494,0.9784,False,,excessive_rotation,21.92
+timeline,32.281,32.281,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,91.42,33.78,0.494,0.9662,False,,excessive_rotation,21.98
+timeline,33.29,33.29,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,90.7,33.62,0.494,0.9612,False,,excessive_rotation,21.67
+timeline,34.296,34.296,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,91.57,33.91,0.494,0.9399,False,,excessive_rotation,24.08
+timeline,35.32,35.32,,,0.0,,,,uneven_light,Light is behind you or on one side. Face the light.,uneven,89.93,35.2,0.494,0.9475,False,,excessive_rotation,27.94
+timeline,36.329,36.329,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,132.33,38.25,0.494,0.1843,False,,excessive_rotation,27.27
+timeline,37.336,37.336,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,131.6,37.5,0.741,0.1781,False,,excessive_rotation,23.83
+timeline,38.344,38.344,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,131.45,37.59,0.494,0.1869,False,,excessive_rotation,22.85
+timeline,39.352,39.352,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,126.54,36.67,0.741,0.2388,False,,excessive_rotation,24.57
+timeline,40.36,40.36,,,0.0,,,,head_turned,Face the camera straight.,good,134.29,37.51,0.741,0.1577,False,,excessive_rotation,28.99
+timeline,41.368,41.368,,,0.0,,,,head_turned,Face the camera straight.,good,138.34,38.09,0.494,0.1126,False,,excessive_rotation,31.86
+timeline,42.377,42.377,,,0.0,,,,head_turned,Face the camera straight.,good,136.93,38.31,0.741,0.1627,False,,excessive_rotation,32.11
+timeline,43.384,43.384,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,135.06,38.26,0.494,0.1608,False,,excessive_rotation,33.66
+timeline,44.392,44.392,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,131.62,37.06,0.494,0.2013,False,,excessive_rotation,35.05
+timeline,45.399,45.399,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,125.61,34.52,0.494,0.2057,False,,excessive_rotation,38.63
+timeline,46.409,46.409,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,136.61,40.66,0.741,0.2305,False,,excessive_rotation,43.9
+timeline,47.433,47.433,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,123.11,34.01,0.494,0.2442,False,,excessive_rotation,50.25
+timeline,48.44,48.44,,,0.0,,,,face_off_center,Move to the centre of the frame.,good,120.06,32.57,0.494,0.2165,False,,excessive_rotation,53.55
+timeline,49.447,49.447,,,0.0,,,,head_turned,Face the camera straight.,good,134.82,36.33,0.741,0.1195,False,,excessive_rotation,55.85
+timeline,50.457,50.457,,,0.0,,,,head_turned,Face the camera straight.,good,136.82,37.57,0.741,0.1326,False,,excessive_rotation,53.66
+timeline,51.464,51.464,,,0.0,,,,head_turned,Face the camera straight.,good,137.76,36.46,0.494,0.1306,False,,excessive_rotation,49.76
+timeline,52.472,52.472,,,0.0,,,,low_signal_quality,Reading unclear. Stay still a few more seconds.,good,139.52,36.53,0.494,0.147,False,,excessive_rotation,45.87
+timeline,53.481,53.481,,,0.0,,,,low_signal_quality,Reading unclear. Stay still a few more seconds.,good,136.72,37.1,0.494,0.1392,False,,excessive_rotation,44.66
+timeline,54.489,54.489,,,0.0,,,,head_turned,Face the camera straight.,good,135.87,37.61,0.494,0.1423,False,,excessive_rotation,41.36
+timeline,55.496,55.496,,,0.0,,,,head_turned,Face the camera straight.,good,135.82,37.13,0.494,0.1515,False,,excessive_rotation,40.39
+timeline,56.503,56.503,,,0.0,,,,head_turned,Face the camera straight.,good,138.21,36.83,0.494,0.1499,False,,excessive_rotation,34.79
+timeline,57.512,57.512,,,0.0,,,,head_turned,Face the camera straight.,good,137.3,36.9,0.494,0.1569,False,,excessive_rotation,33.01
+timeline,58.52,58.52,,,0.0,,,,head_turned,Face the camera straight.,good,135.76,37.44,0.494,0.1569,False,,excessive_rotation,33.82
+timeline,59.528,59.528,,,0.0,,,,head_turned,Face the camera straight.,good,135.9,37.48,0.494,0.1606,False,,excessive_rotation,32.27
+timeline,60.04,60.04,,,0.0,,,,low_signal_quality,Reading unclear. Stay still a few more seconds.,good,135.9,37.48,0.494,0.1606,False,,excessive_rotation,32.35
