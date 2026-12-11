@@ -324,19 +324,19 @@ def test_telemedicine_portal_compilation_helpers_and_navigation_preservation() -
     )
     assert "72.4" in card_html and "60–100 BPM" in card_html and "POS" in card_html
 
-    # Confirm all 8 navigation modes remain registered in app.py
+    # Confirm remaining 7 navigation modes remain registered in app.py (Driver Monitoring removed)
     app_src = (root / "rppg" / "app.py").read_text(encoding="utf-8")
     for mode_name in (
         '"Home"',
         '"Live Estimator"',
         '"Telemedicine"',
-        '"Driver Monitoring"',
         '"Elderly / Home Monitoring"',
         '"Fitness / Wellness"',
         '"Validation"',
         '"Session History"',
     ):
         assert mode_name in app_src
+    assert '"Driver Monitoring"' not in app_src
 
 
 def test_patient_to_doctor_live_vital_sharing_workflow(tmp_path: Path) -> None:

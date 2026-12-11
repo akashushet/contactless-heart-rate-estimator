@@ -1,12 +1,10 @@
-"""Use-case logic for Telemedicine, Driver Monitoring, Elderly Monitoring, and Fitness modes."""
+"""Use-case logic for Telemedicine, Elderly Monitoring, and Fitness modes."""
 
 from __future__ import annotations
 
-import base64
 import csv
 import io
 import math
-import wave
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,11 +16,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy import signal
 
-from rppg.estimator import MeasurementResult, PipelineFrameOutput, compute_ibi_bpm
-
-# MediaPipe Face Mesh landmark indices for Left & Right eyes (6 points each for EAR).
-RIGHT_EYE_EAR_INDICES = (33, 160, 158, 133, 153, 144)
-LEFT_EYE_EAR_INDICES = (362, 385, 387, 263, 373, 380)
+from rppg.estimator import MeasurementResult, compute_ibi_bpm
 
 BREATH_LOW_HZ = 0.10   # 6 breaths/min
 BREATH_HIGH_HZ = 0.50  # 30 breaths/min
@@ -268,128 +262,6 @@ def build_telemedicine_pdf_bytes(
     fig.savefig(out, format="pdf")
     plt.close(fig)
     return out.getvalue()
-
-
-# ---------------------------------------------------------------------------
-# Driver Monitoring: Eye Aspect Ratio (EAR), blinks, head nod, beep alert
-# ---------------------------------------------------------------------------
-
-def _single_eye_ear(pts: np.ndarray) -> float:
-    """EAR = (||p2-p6|| + ||p3-p5||) / (2 * ||p1-p4||)."""
-    v1 = float(np.linalg.norm(pts[1] - pts[5]))
-    v2 = float(np.linalg.norm(pts[2] - pts[4]))
-    horiz = float(np.linalg.norm(pts[0] - pts[3]))
-    if horiz <= 1e-6:
-        return 0.0
-    return (v1 + v2) / (2.0 * horiz)
-
-
-def compute_eye_aspect_ratio(landmarks_px: Optional[np.ndarray]) -> Optional[float]:
-    """Compute average Eye Aspect Ratio across both eyes from MediaPipe landmarks."""
-    if landmarks_px is None or landmarks_px.ndim != 2 or landmarks_px.shape[0] <= max(LEFT_EYE_EAR_INDICES):
-        return None
-    right_ear = _single_eye_ear(landmarks_px[list(RIGHT_EYE_EAR_INDICES)])
-    left_ear = _single_eye_ear(landmarks_px[list(LEFT_EYE_EAR_INDICES)])
-    return float(0.5 * (right_ear + left_ear))
-
-
-def make_alert_beep_wav_base64(freq_hz: float = 880.0, duration_s: float = 0.28) -> str:
-    """Generate a short in-memory WAV tone encoded as base64 for HTML5 audio alert."""
-    sample_rate = 16000
-    n = int(round(sample_rate * duration_s))
-    t = np.arange(n, dtype=np.float64) / sample_rate
-    env = np.minimum(1.0, np.minimum(t * 25.0, (duration_s - t) * 25.0))
-    samples = np.int16(np.clip(0.45 * env * np.sin(2.0 * np.pi * freq_hz * t), -1.0, 1.0) * 32767)
-
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(samples.tobytes())
-    return base64.b64encode(buf.getvalue()).decode("ascii")
-
-
-@dataclass(frozen=True)
-class DriverStatus:
-    """Real-time driver drowsiness telemetry snapshot."""
-
-    ear: Optional[float]
-    eyes_closed: bool
-    eyes_closed_sec: float
-    blink_rate_per_min: float
-    head_nod_down: bool
-    head_pitch_deg: Optional[float]
-    alert_active: bool
-    alert_reason: str
-
-
-class DriverMonitor:
-    """Tracks EAR eye closure (>1.5s), blink rate/min, and downward head nod alerts."""
-
-    def __init__(
-        self,
-        ear_threshold: float = 0.21,
-        closure_alert_sec: float = 1.5,
-        nod_pitch_deg: float = 22.0,
-    ) -> None:
-        self.ear_threshold = float(ear_threshold)
-        self.closure_alert_sec = float(closure_alert_sec)
-        self.nod_pitch_deg = float(nod_pitch_deg)
-        self._closed_since_ts: Optional[float] = None
-        self._was_closed: bool = False
-        self._blink_timestamps: Deque[float] = deque()
-
-    def reset(self) -> None:
-        self._closed_since_ts = None
-        self._was_closed = False
-        self._blink_timestamps.clear()
-
-    def update(self, out: PipelineFrameOutput) -> DriverStatus:
-        ts = float(out.timestamp_s)
-        ear = compute_eye_aspect_ratio(out.roi_result.landmarks_px)
-        pose = out.roi_result.head_pose
-        pitch = float(pose.pitch) if pose is not None else None
-
-        eyes_closed = bool(ear is not None and ear < self.ear_threshold)
-        closed_sec = 0.0
-        if eyes_closed:
-            if self._closed_since_ts is None:
-                self._closed_since_ts = ts
-            closed_sec = max(0.0, ts - self._closed_since_ts)
-            self._was_closed = True
-        else:
-            # Count brief physiological blink when eye reopens after < 0.8s closure
-            if self._was_closed and self._closed_since_ts is not None:
-                blink_dur = ts - self._closed_since_ts
-                if 0.04 <= blink_dur <= 0.8:
-                    self._blink_timestamps.append(ts)
-            self._closed_since_ts = None
-            self._was_closed = False
-
-        cutoff = ts - 60.0
-        while self._blink_timestamps and self._blink_timestamps[0] < cutoff:
-            self._blink_timestamps.popleft()
-        blink_rate = float(len(self._blink_timestamps))
-
-        head_nod_down = bool(pitch is not None and abs(pitch) > self.nod_pitch_deg)
-
-        reasons: List[str] = []
-        if closed_sec > self.closure_alert_sec:
-            reasons.append(f"Eyes closed for {closed_sec:.1f} s (> {self.closure_alert_sec:.1f} s)")
-        if head_nod_down and pitch is not None:
-            reasons.append(f"Head nodded down/tilted ({pitch:+.1f}°)")
-
-        return DriverStatus(
-            ear=ear,
-            eyes_closed=eyes_closed,
-            eyes_closed_sec=closed_sec,
-            blink_rate_per_min=blink_rate,
-            head_nod_down=head_nod_down,
-            head_pitch_deg=pitch,
-            alert_active=bool(reasons),
-            alert_reason=" | ".join(reasons),
-        )
 
 
 # ---------------------------------------------------------------------------

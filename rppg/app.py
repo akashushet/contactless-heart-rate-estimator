@@ -38,7 +38,6 @@ from rppg.estimator import (
 )
 from rppg.guidance import GuidanceOutput
 from rppg.mode_pages import (
-    render_driver_monitoring_page,
     render_elderly_monitoring_page,
     render_fitness_page,
     render_home_page,
@@ -1265,7 +1264,6 @@ def main() -> None:
                 "Home",
                 "Live Estimator",
                 "Telemedicine",
-                "Driver Monitoring",
                 "Elderly / Home Monitoring",
                 "Fitness / Wellness",
                 "Validation",
@@ -1365,18 +1363,6 @@ def main() -> None:
         )
         return
 
-    if page == "Driver Monitoring":
-        render_driver_monitoring_page(
-            selected_source=selected_source,
-            temp_upload_path=temp_upload_path,
-            motion_high_thr=motion_high_thr,
-            motion_low_thr=motion_low_thr,
-            max_jump_bpm_per_sec=max_jump_bpm_per_sec,
-            draw_overlay_fn=draw_roi_overlay,
-            should_refresh_fn=should_refresh_ui,
-        )
-        return
-
     if page == "Elderly / Home Monitoring":
         render_elderly_monitoring_page(
             repo_root=_REPO_ROOT,
@@ -1392,6 +1378,7 @@ def main() -> None:
 
     if page == "Fitness / Wellness":
         render_fitness_page(
+            repo_root=_REPO_ROOT,
             selected_source=selected_source,
             temp_upload_path=temp_upload_path,
             motion_high_thr=motion_high_thr,

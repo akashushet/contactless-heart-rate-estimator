@@ -1,61 +1,29 @@
-"""Unit tests for Part 4 use-case modes (Telemedicine, Driver, Elderly, Fitness, EAR, PDF/CSV)."""
+"""Unit tests for use-case modes (Telemedicine, Elderly, Fitness, Breathing, HRV, PDF/CSV)."""
 
 from __future__ import annotations
 
-import base64
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from rppg.estimator import BPMEstimate, MeasurementResult, PipelineFrameOutput, SegmentEstimate
-from rppg.guidance import MESSAGES, GuidanceOutput
+from rppg.estimator import MeasurementResult, SegmentEstimate
 from rppg.modes import (
-    LEFT_EYE_EAR_INDICES,
-    RIGHT_EYE_EAR_INDICES,
     SESSION_HISTORY_COLUMNS,
-    DriverMonitor,
     ElderlyMonitor,
     append_session_history,
     build_fitness_recovery_figure,
     build_telemedicine_csv_text,
     build_telemedicine_pdf_bytes,
-    compute_eye_aspect_ratio,
     compute_hrv_rmssd_ms,
     estimate_breathing_rate_bpm,
     load_session_history,
-    make_alert_beep_wav_base64,
     session_history_to_csv_text,
     simulate_low_bandwidth_frame,
     snr_db_to_bar_ratio,
     summarize_fitness_recovery,
 )
-from rppg.quality import QualityMetrics
-from rppg.roi import FrameROIResult, HeadPose
-
-
-def _eye_landmarks(open_eyes: bool = True) -> np.ndarray:
-    lms = np.zeros((468, 2), dtype=np.float32)
-    h_gap = 9.0 if open_eyes else 1.5  # vertical vs horizontal width 30 -> EAR 0.30 vs 0.05
-    for idx_tuple, cx in ((RIGHT_EYE_EAR_INDICES, 200.0), (LEFT_EYE_EAR_INDICES, 400.0)):
-        p1, p2, p3, p4, p5, p6 = idx_tuple
-        lms[p1] = (cx - 15.0, 200.0)
-        lms[p4] = (cx + 15.0, 200.0)
-        lms[p2] = (cx - 5.0, 200.0 - h_gap * 0.5)
-        lms[p6] = (cx - 5.0, 200.0 + h_gap * 0.5)
-        lms[p3] = (cx + 5.0, 200.0 - h_gap * 0.5)
-        lms[p5] = (cx + 5.0, 200.0 + h_gap * 0.5)
-    return lms
-
-
-def _driver_frame(t: float, *, open_eyes: bool = True, pitch: float = 0.0, bpm: float = 72.0) -> PipelineFrameOutput:
-    lms = _eye_landmarks(open_eyes=open_eyes)
-    roi = FrameROIResult(True, {}, 120.0, 0.002, True, HeadPose(0.0, pitch, 0.0), lms)
-    q = QualityMetrics(True, 130.0, 20.0, 2.0, 0.05, {}, False, None, 0.0, False, "good", True, "ok")
-    est = BPMEstimate(bpm, 0.9, "POS", "forehead", "ready")
-    g = GuidanceOutput("good", 10, MESSAGES["good"], True, bpm, 0.9, 1.0, 1.0, 0.0, "")
-    return PipelineFrameOutput(t, roi, q, est, g)
 
 
 def test_telemedicine_breathing_rate_low_bandwidth_and_pdf_csv() -> None:
@@ -91,38 +59,6 @@ def test_telemedicine_breathing_rate_low_bandwidth_and_pdf_csv() -> None:
     csv_text = build_telemedicine_csv_text(res, breathing_bpm=br, mean_snr_db=6.5, date_str="2026-12-07 12:00:00")
     assert "Screening only, not a diagnosis" in csv_text
     assert "74.2" in csv_text
-
-
-def test_driver_monitor_ear_blink_closure_alert_nod_and_beep() -> None:
-    open_ear = compute_eye_aspect_ratio(_eye_landmarks(open_eyes=True))
-    closed_ear = compute_eye_aspect_ratio(_eye_landmarks(open_eyes=False))
-    assert open_ear is not None and open_ear > 0.25
-    assert closed_ear is not None and closed_ear < 0.10
-
-    drv = DriverMonitor(ear_threshold=0.21, closure_alert_sec=1.5, nod_pitch_deg=22.0)
-    # Normal blink (0.2s closed then open) -> counted as blink, NO alert
-    drv.update(_driver_frame(0.0, open_eyes=True))
-    drv.update(_driver_frame(0.2, open_eyes=False))
-    st_open = drv.update(_driver_frame(0.4, open_eyes=True))
-    assert st_open.blink_rate_per_min == 1.0
-    assert not st_open.alert_active
-
-    # Prolonged eye closure (> 1.5s) triggers drowsiness alert
-    drv.update(_driver_frame(1.0, open_eyes=False))
-    st_mid = drv.update(_driver_frame(2.0, open_eyes=False))
-    assert not st_mid.alert_active  # 1.0s < 1.5s
-    st_alert = drv.update(_driver_frame(2.7, open_eyes=False))
-    assert st_alert.alert_active
-    assert "Eyes closed" in st_alert.alert_reason
-
-    # Head nod down while eyes open also triggers alert
-    st_nod = drv.update(_driver_frame(4.0, open_eyes=True, pitch=-28.0))
-    assert st_nod.alert_active
-    assert st_nod.head_nod_down
-
-    wav_b64 = make_alert_beep_wav_base64()
-    raw_wav = base64.b64decode(wav_b64)
-    assert raw_wav.startswith(b"RIFF")
 
 
 def test_elderly_monitor_minute_logging_and_3_consecutive_alert(tmp_path: Path) -> None:
