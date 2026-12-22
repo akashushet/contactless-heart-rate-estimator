@@ -202,6 +202,8 @@ def format_camera_source_label(selected_source: Optional[object]) -> str:
     if selected_source is None:
         return "None selected"
     arg, kind = parse_source(selected_source)
+    if kind == "browser":
+        return "Browser Camera (WebRTC — separate from Elderly background service)"
     if kind == "camera":
         return f"Webcam Index {arg}"
     if kind == "file":

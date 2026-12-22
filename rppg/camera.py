@@ -349,8 +349,14 @@ class VideoSource:
         cap = cv2.VideoCapture(self.source_arg)
         if not cap.isOpened():
             cap.release()
+            hint = (
+                " Server-local OpenCV webcams are not accessible in cloud deployments; "
+                "select 'Browser Camera (WebRTC)' in the sidebar instead."
+                if self.source_kind == "camera"
+                else ""
+            )
             raise RuntimeError(
-                f"Failed to open {self.source_kind} source: {self.source_arg!r}"
+                f"Failed to open {self.source_kind} source: {self.source_arg!r}.{hint}"
             )
 
         self.cap = cap
