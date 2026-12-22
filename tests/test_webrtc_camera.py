@@ -36,6 +36,11 @@ def test_requirements_cloud_webrtc_and_single_opencv_headless() -> None:
     assert not any(ln == "opencv-python" or ln.startswith("opencv-python>=") or ln.startswith("opencv-python==") for ln in lines)
     assert WEBRTC_AVAILABLE is True
 
+    pkg_path = Path(__file__).resolve().parent.parent / "packages.txt"
+    assert pkg_path.exists(), "packages.txt is required for Streamlit Cloud MediaPipe system libs"
+    pkg_lines = {ln.strip().lower() for ln in pkg_path.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")}
+    assert {"libegl1", "libgl1", "libgles2", "libglib2.0-0"}.issubset(pkg_lines)
+
 
 def test_parse_and_open_video_source_routing(tmp_path: Path) -> None:
     """BROWSER_WEBCAM_SOURCE routes to BrowserCameraSource while preserving IP/file/webcam."""
