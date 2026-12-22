@@ -64,6 +64,10 @@ class QualityMetrics:
     motion_state: str = "stable"
     motion_usable: bool = True
     lighting_usable: bool = True
+    face_tracking_stability: float = 1.0
+    roi_quality_score: float = 1.0
+    illumination_stability: float = 1.0
+    motion_level: str = "still"  # "still", "minor_movement", "major_movement", "excessive_rotation", "face_lost"
 
 
 def extract_background_patch(
@@ -260,6 +264,7 @@ class QualityMonitor:
         movement_rate_threshold: float = 0.90,
         motion_smooth_sec: float = 0.5,
         motion_median_sec: float = 1.0,
+        motion_history_sec: Optional[float] = None,
         max_abs_yaw_deg: float = 30.0,
         max_abs_pitch_deg: float = 25.0,
         max_abs_roll_deg: float = 30.0,
@@ -297,6 +302,11 @@ class QualityMonitor:
 
         self.eval_interval_sec = float(eval_interval_sec)
         self.history_sec = float(history_sec)
+        self.motion_history_sec = (
+            float(motion_history_sec)
+            if motion_history_sec is not None
+            else min(7.0, float(history_sec))
+        )
 
         self._bg_history: Deque[Tuple[float, float, float, float, float]] = deque()
         self._stability_history: Deque[Tuple[float, bool, str]] = deque()
@@ -462,7 +472,7 @@ class QualityMonitor:
         self._prev_motion_ts = ts
         self._stability_history.append((ts, frame_unstable, reason))
 
-        eff_window = float(window_sec) if window_sec is not None else self.history_sec
+        eff_window = float(window_sec) if window_sec is not None else self.motion_history_sec
         cutoff = ts - eff_window
         while self._stability_history and self._stability_history[0][0] < cutoff:
             self._stability_history.popleft()
@@ -716,6 +726,31 @@ class QualityMonitor:
         else:
             guidance = light.guidance
 
+        avg_roi_q = 0.0
+        if roi_result.face_detected and roi_result.rois:
+            roi_qs = [float(getattr(r, "quality_score", 1.0)) for r in roi_result.rois.values() if r.valid_pixels > 0]
+            if roi_qs:
+                avg_roi_q = float(np.mean(roi_qs))
+
+        illum_stab = 1.0
+        if not light.lighting_usable:
+            illum_stab = 0.15
+        elif light.flicker_detected:
+            illum_stab = float(np.clip(0.75 - 0.5 * light.flicker_strength, 0.25, 0.75))
+        elif light.dim_light or light.unevenness > 0.35:
+            illum_stab = float(np.clip(1.0 - light.unevenness, 0.45, 0.90))
+
+        if not roi_result.face_detected:
+            motion_lvl = "face_lost"
+        elif motion.motion_state == "excessive_rotation":
+            motion_lvl = "excessive_rotation"
+        elif motion.motion_state == "unstable" or motion.frame_unstable:
+            motion_lvl = "major_movement"
+        elif motion.median_motion_1s > 0.5 * self.motion_low_threshold:
+            motion_lvl = "minor_movement"
+        else:
+            motion_lvl = "still"
+
         combined = QualityMetrics(
             face_detected=roi_result.face_detected,
             face_brightness=light.face_brightness,
@@ -737,5 +772,9 @@ class QualityMonitor:
             motion_state=motion.motion_state,
             motion_usable=motion.motion_usable,
             lighting_usable=light.lighting_usable,
+            face_tracking_stability=float(getattr(roi_result, "tracking_stability", 1.0)),
+            roi_quality_score=avg_roi_q,
+            illumination_stability=illum_stab,
+            motion_level=motion_lvl,
         )
         return combined, bg

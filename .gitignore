@@ -1,0 +1,12 @@
+# Secrets & protected local credentials (never expose or commit)
+.env
+.env.*
+!.env.example
+sessions/.elderly_secrets.json
+sessions/*.db*
+sessions/*.csv
+sessions/*.json
+
+__pycache__/
+*.py[cod]
+.pytest_cache/

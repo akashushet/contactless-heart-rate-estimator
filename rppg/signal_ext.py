@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from dataclasses import dataclass
 from typing import Deque, Dict, Optional, Tuple
@@ -38,6 +39,8 @@ class ResampledROITrace:
     raw_frame_count: int
     median_valid_pixels: float
     coverage_ratio: float
+    roi_quality_score: float = 1.0
+    actual_input_fps: float = 30.0
 
 
 class SignalTraceBuffer:
@@ -62,8 +65,8 @@ class SignalTraceBuffer:
         self.max_gap_sec = float(max_gap_sec) if max_gap_sec is not None else None
         self.short_gap_interp_sec = float(short_gap_interp_sec)
 
-        # Each ROI stores (timestamp, r, g, b, valid_pixels, is_clean_flag)
-        self._roi_buffers: Dict[str, Deque[Tuple[float, float, float, float, int, int]]] = {
+        # Each ROI stores (timestamp, r, g, b, valid_pixels, is_clean_flag, roi_quality_score)
+        self._roi_buffers: Dict[str, Deque[Tuple[float, float, float, float, int, int, float]]] = {
             name: deque() for name in ROI_NAMES
         }
         # Background samples: (timestamp, r, g, b, is_clean_flag)
@@ -146,8 +149,9 @@ class SignalTraceBuffer:
                 roi = roi_result.rois.get(name)
                 if roi is not None and roi.valid_pixels >= self.min_valid_pixels:
                     r, g, b = roi.mean_rgb
+                    q_score = float(getattr(roi, "quality_score", 1.0))
                     self._roi_buffers[name].append(
-                        (ts, float(r), float(g), float(b), roi.valid_pixels, clean_int)
+                        (ts, float(r), float(g), float(b), roi.valid_pixels, clean_int, q_score)
                     )
 
         self._prune(ts)
@@ -181,7 +185,7 @@ class SignalTraceBuffer:
             if name in roi_rgb and valid_pixels >= self.min_valid_pixels:
                 r, g, b = roi_rgb[name]
                 self._roi_buffers[name].append(
-                    (ts, float(r), float(g), float(b), int(valid_pixels), clean_int)
+                    (ts, float(r), float(g), float(b), int(valid_pixels), clean_int, 1.0)
                 )
 
         self._prune(ts)
@@ -287,42 +291,68 @@ class SignalTraceBuffer:
                     interp_rgb = subtract_background_signal(interp_rgb, interp_bg)
 
             active_frames = max(1, sum(1 for t in self._all_timestamps if t >= ts_u[0]))
+            dur_s = float(grid_t[-1] - grid_t[0])
+            med_q = float(np.median(arr[:, 6])) if arr.shape[1] > 6 else 1.0
+            raw_fps = float(max(0, len(window_rows) - 1)) / max(dur_s, 1e-6)
             resampled[name] = ResampledROITrace(
                 roi_name=name,
                 timestamps=grid_t,
                 rgb=interp_rgb,
                 fps=self.target_fps,
-                duration_s=float(grid_t[-1] - grid_t[0]),
+                duration_s=dur_s,
                 clean_duration_s=clean_dur,
                 raw_frame_count=len(window_rows),
                 median_valid_pixels=float(np.median(arr[:, 4])),
                 coverage_ratio=float(len(window_rows) / active_frames),
+                roi_quality_score=med_q,
+                actual_input_fps=raw_fps,
             )
 
         if include_combined_roi and len(resampled) >= 2:
-            common_start = max(float(tr.timestamps[0]) for tr in resampled.values())
-            common_end = min(float(tr.timestamps[-1]) for tr in resampled.values())
+            # Prefer quality-reliable ROIs (reject covered/shadow/glare ROIs when clean ROIs exist)
+            good_traces = [tr for tr in resampled.values() if tr.roi_quality_score >= 0.25]
+            fusion_pool = good_traces if good_traces else list(resampled.values())
+            common_start = max(float(tr.timestamps[0]) for tr in fusion_pool)
+            common_end = min(float(tr.timestamps[-1]) for tr in fusion_pool)
             common_t = np.arange(common_start, common_end + 1e-9, 1.0 / self.target_fps, dtype=np.float64)
             if common_t.size >= 16:
                 total_w = 0.0
                 acc_rgb = np.zeros((common_t.size, 3), dtype=np.float64)
-                for tr in resampled.values():
-                    w = max(1.0, tr.median_valid_pixels)
+                sum_px = 0.0
+                mean_q_acc = 0.0
+                for tr in fusion_pool:
                     tr_interp = np.column_stack(
                         [np.interp(common_t, tr.timestamps, tr.rgb[:, c]) for c in range(3)]
                     )
-                    acc_rgb += w * tr_interp
+                    g_col = tr_interp[:, 1]
+                    g_mean = max(float(np.mean(np.abs(g_col))), 1.0)
+                    hf_var = float(np.var(np.diff(g_col / g_mean))) if common_t.size > 4 else 0.0
+                    w = (
+                        max(0.05, tr.roi_quality_score ** 2)
+                        * math.sqrt(max(1.0, tr.median_valid_pixels))
+                        * max(0.2, tr.coverage_ratio)
+                        / (5e-4 + hf_var)
+                    )
+                    # Mean-match ROI channels before fusing so brightness offset between ROIs cancels
+                    roi_dc = np.mean(tr_interp, axis=0, keepdims=True)
+                    safe_dc = np.where(np.abs(roi_dc) < 1e-6, 1.0, roi_dc)
+                    rel_rgb = tr_interp / safe_dc
+                    acc_rgb += w * (rel_rgb * 128.0)
                     total_w += w
+                    sum_px += tr.median_valid_pixels
+                    mean_q_acc += w * tr.roi_quality_score
                 resampled["combined_skin"] = ResampledROITrace(
                     roi_name="combined_skin",
                     timestamps=common_t,
-                    rgb=acc_rgb / total_w,
+                    rgb=acc_rgb / max(total_w, 1e-9),
                     fps=self.target_fps,
                     duration_s=float(common_t[-1] - common_t[0]),
-                    clean_duration_s=max(tr.clean_duration_s for tr in resampled.values()),
-                    raw_frame_count=max(tr.raw_frame_count for tr in resampled.values()),
-                    median_valid_pixels=total_w,
-                    coverage_ratio=max(tr.coverage_ratio for tr in resampled.values()),
+                    clean_duration_s=max(tr.clean_duration_s for tr in fusion_pool),
+                    raw_frame_count=max(tr.raw_frame_count for tr in fusion_pool),
+                    median_valid_pixels=sum_px,
+                    coverage_ratio=max(tr.coverage_ratio for tr in fusion_pool),
+                    roi_quality_score=float(mean_q_acc / max(total_w, 1e-9)),
+                    actual_input_fps=max(tr.actual_input_fps for tr in fusion_pool),
                 )
 
         return resampled

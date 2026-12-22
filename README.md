@@ -1,8 +1,33 @@
-# Contactless Heart-Rate Estimator (rPPG)
+# PULSE — Contactless Heart-Rate Estimator (rPPG)
 
-A CPU-only, non-deep-learning **remote photoplethysmography (rPPG)** system in Python that estimates heart rate (BPM) from a laptop webcam, a smartphone used as a webcam, or a recorded video file.
+A CPU-only, non-deep-learning **remote photoplethysmography (rPPG)** cardiovascular wellness, telemedicine, and exercise-recovery platform in Python and Streamlit. **PULSE** estimates heart rate (BPM) contactlessly from a laptop/USB webcam, phone webcam (Camo Studio, DroidCam, Iriun, Phone Link), IP/RTSP CCTV stream, or uploaded video file using multi-ROI facial skin analysis and biophysical signal processing.
 
-> **Disclaimer:** Screening tool, not a medical device. Do not use this software for medical diagnosis, clinical monitoring, or emergency decisions.
+> **Important Disclaimer:** Screening and experimental wellness aid only — **not a medical device**. Do not use this software for medical diagnosis, clinical monitoring, emergency services, or as a substitute for physical supervision or validated medical instruments (pulse oximeters, ECG).
+
+---
+
+## Key Features & Application Modes
+
+1. **Home (`3D` Landing Hero)**
+   - Three.js interactive anatomical 3D heart visualization ([`rppg/frontend/`](rppg/frontend/)) with cardiac cycle pacing and smooth navigation into dashboard modes.
+2. **Live Estimator**
+   - Real-time contactless BPM overlay directly on video frames, face bounding box & multi-ROI visualization, live filtered pulse waveform, SNR/quality indicators, 30-second clean measurement session with frozen summary, and CSV timeline export.
+   - Collapsible **Debug Panel** showing live FPS, faces detected, ROI valid pixels & quality status, normalized motion with hysteresis, head yaw/pitch/roll, Welch peak frequency (Hz), algorithm/ROI selection, and SNR.
+3. **Fitness / Wellness & Exercise Recovery System**
+   - **1. Exercise Recovery Tab:** Configurable exercise categories (High-Intensity Cardio, Moderate Cardio, Strength & Resistance, Sports & Games, Low-Intensity & Mobility, Custom Activity), timed **Before-Exercise Baseline (Stage 1)**, **Start/Finish Exercise** controls, and fast rolling 10-second overlapping **After-Exercise Recovery (Stage 2)** windows updating every 2 seconds.
+   - **Interactive Combined Recovery Graph (`build_interactive_recovery_chart_html`):** Self-contained interactive chart plotting both the **Green Before-Exercise Baseline line (`t < 0`)** and **Blue After-Exercise Recovery line (`t >= 0`)**, horizontal baseline reference, automatic observed Peak BPM marker, visibility toggles, zoom controls, and a **real-time draggable vertical inspection cursor** (mouse/touch/click) with zero page reloads and no synthetic interpolation.
+   - **19-Field Technical rPPG & ROI Debugging Panel**, downloadable PDF summary (with embedded chart) & CSV export, and per-session history tracking (`sessions/fitness_sessions.json`).
+   - **2. Guided Breathing Pacer:** Interactive visual inhale/exhale pacing timer.
+   - **3. Resting Baseline Tracker:** Multi-day resting comparison with descriptive, non-diagnostic labels.
+4. **Telemedicine Mode**
+   - Demonstration doctor directory with specialty filters, appointment booking & management, embedded Jitsi consultation frame, shared SQLite live patient-to-doctor vitals streaming (`live_store.py`), 30-second clinical rPPG screening, and PDF/CSV reports.
+5. **Elderly / Home Passive Wellness & Safety Monitoring (`rppg/elderly/`)**
+   - Supports built-in/USB webcams and local LAN IP/RTSP streams via a singleton background capture worker (`BackgroundCameraManager`) with credential masking and automatic reconnect.
+   - Autonomous zero-touch check-in scheduler (`PassiveMonitoringScheduler`), multi-factor video/ROI quality & digital face-crop guardrails, MediaPipe Pose + motion posture tracking (`RESTING / STATIONARY`, `ACTIVE`, experimental `POSSIBLE FALL EVENT`, `UNKNOWN`), daytime inactivity tracking, personal resting HR baseline drift & high-confidence screening alerts, experimental respiratory estimates (explicitly excluding unvalidated camera SpO2 and camera HRV frailty scores), caregiver notification dispatcher (`DEMO MODE` ON by default, Telegram/Twilio SMS/WhatsApp/SMTP via `.env`), incident workflow, standalone background service (`python -m rppg.elderly.service`), and privacy/retention/full-deletion controls.
+6. **Validation & Calibration**
+   - Side-by-side comparison against a reference pulse oximeter, tracking MAE, `% within 5 BPM`, scatter plots, CSV persistence, and optional opt-in personal calibration offset.
+7. **Session History**
+   - Unified view of saved mode runs (`sessions/session_history.csv`) plus full **Exercise Recovery History** with filters, same-activity comparison, multi-session trend plots, interactive draggable-cursor chart replay, and PDF/CSV downloads.
 
 ---
 
@@ -12,139 +37,98 @@ A CPU-only, non-deep-learning **remote photoplethysmography (rPPG)** system in P
 rppg-heart-rate/
 ├── rppg/
 │   ├── __init__.py
-│   ├── camera.py       # Webcam, IP stream URL, and video file reader + real FPS/timestamps
-│   ├── roi.py          # MediaPipe Face Mesh 3 skin ROIs, adaptive masking, motion & head pose
-│   ├── signal_ext.py   # Rolling per-ROI RGB buffering, background subtraction, uniform resampling
-│   ├── methods.py      # GREEN, CHROM, and POS algorithms + 0.7-4.0 Hz Butterworth bandpass
-│   ├── quality.py      # Brightness, contrast, noise, flicker, backlight, motion stability checks
-│   ├── guidance.py     # 10-level priority live user guidance state machine + progress countdown
-│   ├── estimator.py    # Welch PSD (nfft=4096), harmonic SNR, adaptive selection, EMA, RPPGPipeline
-│   ├── evaluate.py     # Folder CSV & UBFC-rPPG evaluation, MAE/RMSE/r, grouped MAE, Bland-Altman
-│   ├── app.py          # Streamlit web UI with live ROI overlay, pulse plot, and 30s CSV recording
-│   └── cli_video.py    # Command-line runner for video files and cameras
-├── scripts/            # Step-by-step verification scripts (synthetic & live)
-├── tests/              # Automated pytest unit & integration tests
-├── requirements.txt
-└── README.md
+│   ├── app.py                   # Streamlit entry point, sidebar source/motion controls, Live Estimator
+│   ├── camera.py                # Unified VideoSource (webcam/stream/video), timestamp FPS, camera scanner
+│   ├── roi.py                   # MediaPipe Face Landmarker + OpenCV Haar fallback, 3 skin ROIs, quality scoring, pose
+│   ├── signal_ext.py            # Rolling clean/bad trace buffer, background subtraction, 30 Hz resampling, ROI fusion
+│   ├── methods.py               # GREEN, CHROM, POS + Tarvainen smoothness-priors detrending + 0.75-3.5 Hz bandpass
+│   ├── quality.py               # Illumination, flicker, spatial noise, hysteresis motion gating, granular sub-scores
+│   ├── guidance.py              # Priority live user guidance state machine & stale BPM preservation
+│   ├── estimator.py             # Welch PSD (nfft=4096), subharmonic-safe peak selection, IBI check, RPPGPipeline, MeasurementSession
+│   ├── modes.py                 # Respiratory low-frequency estimate, Telemedicine/Elderly/History helpers
+│   ├── mode_pages.py            # Dedicated renderers for Home, Telemedicine, Elderly, Fitness, Session History
+│   ├── fitness.py               # Exercise catalog, Stage 1/2 reliability gating, HRR metrics, interactive cursor chart, PDF/CSV
+│   ├── validation.py            # Pulse oximeter validation metrics, scatter plot, personal calibration
+│   ├── three_bridge.py          # 3D anatomical heart landing page component loader
+│   ├── cli_video.py             # Command-line runner for recorded videos & cameras
+│   ├── evaluate.py              # Dataset & UBFC-rPPG evaluation (MAE, RMSE, Bland-Altman)
+│   ├── frontend/                # 3D anatomical heart WebGL/Three.js assets (heart.glb, hero.js, index.html)
+│   ├── models/                  # MediaPipe face_landmarker.task & pose_landmarker_lite.task
+│   ├── telemedicine/            # Demo doctor catalog, appointments, Jitsi bridge, live vitals store, diagnostics, UI
+│   └── elderly/                 # Passive elderly camera manager, scheduler, posture/fall/inactivity, alerts, service, UI
+├── diagnostics/
+│   └── diagnose_bpm.py          # Synthetic 60–130 BPM sweep diagnostic under drift/noise/jitter
+├── scripts/                     # Standalone verification helpers for camera, ROI, methods, quality, motion, guidance
+├── tests/                       # 157 automated pytest unit & integration tests
+├── .env.example                 # Template for optional caregiver notification channels
+├── .gitignore                   # Excludes .env, local credentials, runtime SQLite DBs/CSVs, __pycache__
+├── pytest.ini                   # Captures sys output cleanly on Windows for MediaPipe LiteRT
+└── requirements.txt             # Python dependencies
 ```
 
 ---
 
-## Setup on Windows
+## How the Signal Processing Pipeline Works
 
-### 1. Python Environment
-Python **3.10–3.12** is recommended (the core stack also runs on Python 3.14 with `mediapipe>=1.3.0`).
+1. **Multi-Input Timing & Resampling (`camera.py`, `signal_ext.py`):** Reads monotonic frame timestamps from webcams, RTSP streams, or variable-FPS videos (never assumes fixed 30 FPS), drops motion-corrupted frames without wiping history, interpolates short `< 1s` gaps, and resamples onto a uniform `30 Hz` grid.
+2. **Facial ROI & Quality Weighting (`roi.py`):** Extracts **forehead**, **left cheek**, and **right cheek** polygons while excluding eyes, eyebrows, lips, and nose. Applies brightness-adaptive skin filtering (skin-tone agnostic, rejecting dark hair/shadows and specular glare) and fuses reliable ROIs into a quality-weighted `combined_skin` trace.
+3. **rPPG Algorithms (`methods.py`):** Applies 1.6 s temporal-mean normalization, smoothness-priors detrending, and zero-phase Butterworth bandpass filtering (`0.75–3.5 Hz` default = `45–210 BPM`):
+   - **GREEN:** Detrended normalized green channel.
+   - **CHROM:** Chrominance projection (`X = 3Rn - 2Gn`, `Y = 1.5Rn + Gn - 1.5Bn`, `S = Xf - alpha*Yf`) canceling common-mode brightness/motion flicker.
+   - **POS:** Projection orthogonal to skin intensity `[1, 1, 1]` (`S1 = Gn - Bn`, `S2 = -2Rn + Gn + Bn`, `h = S1 + alpha*S2`).
+4. **Spectral Estimation & Validation (`estimator.py`):** Computes Welch PSD (`nfft = 4096`) across all `(method, ROI)` candidates, rejects band-edge artifacts and `1/2` subharmonics at elevated heart rates (`> 105 BPM`), checks harmonic SNR (`snr_db_to_confidence`), cross-checks time-domain median inter-beat intervals (`compute_ibi_bpm`), and applies jump-limited EMA smoothing.
 
-Open PowerShell in the project folder (`rppg-heart-rate`):
+---
+
+## Setup & Installation (Windows / Python 3.10–3.14)
 
 ```powershell
+# 1. Create and activate a virtual environment
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
+
+# 2. Upgrade pip and install dependencies
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-> **MediaPipe FaceLandmarker model:** On `mediapipe >= 0.10.30` / `1.x`, `rppg/roi.py` automatically downloads `face_landmarker.task` (~3.8 MB) into `rppg/models/face_landmarker.task` if not already present (on `mediapipe 0.10.9–0.10.21`, `mp.solutions.face_mesh` is used directly).
+### Optional Notification Configuration (`.env`)
+Copy `.env.example` to `.env` if you want to test live Telegram, Twilio SMS/WhatsApp, or SMTP caregiver alerts (note: **DEMO MODE** is enabled ON by default in Elderly Monitoring so no external messages are ever sent without explicit opt-out and credentials):
 
----
-
-## Using a Phone as a Webcam on Windows
-
-Using your phone camera often gives cleaner skin detail and less sensor noise in dim rooms than a built-in laptop webcam.
-
-### Option A: DroidCam (USB or Wi-Fi)
-1. Install **DroidCam** on your Android/iOS phone and **DroidCam Client** on Windows.
-2. **Over USB (recommended for lowest latency):** Enable USB Debugging (Android) and connect via USB, or connect both devices to the same Wi-Fi network.
-3. Start DroidCam on the phone and Windows Client:
-   - As a **virtual webcam**: click **Scan Cameras (0, 1, 2)** in `app.py` and select the DroidCam camera index (usually `1` or `2`).
-   - Or as an **IP Stream URL**: choose **IP Stream URL** in `app.py` and enter `http://<phone-ip>:4747/video` (or `http://<phone-ip>:8080/video` if using IP Webcam).
-
-### Option B: Iriun Webcam (USB or Wi-Fi)
-1. Install **Iriun Webcam** on your phone and **Iriun Webcam for Windows**.
-2. Connect phone and PC via USB (or same Wi-Fi) and open both apps.
-3. In `app.py`, select **Webcam (Index)**, click **Scan Cameras (0, 1, 2)**, and choose the Iriun camera index.
-
-### Option C: Windows Phone Link (Built-in on Windows 11 + Android)
-1. Open **Phone Link** on Windows and pair your Android phone (**Link to Windows**).
-2. In **Windows Settings -> Bluetooth & devices -> Mobile devices -> Manage devices**, enable **Use as a connected camera**.
-3. Your phone appears as a standard Windows camera index (`0`, `1`, or `2`) selectable in `app.py` or `cli_video.py`.
-
----
-
-## How to Run Each Script
-
-### 1. Streamlit Web App (`app.py`)
 ```powershell
-python -m streamlit run rppg/app.py
+Copy-Item .env.example .env
 ```
-- Select **Webcam (Index)**, **IP Stream URL**, or **Upload Video File**.
-- Click **Start** to see live ROI overlays, BPM, confidence bar, color-coded guidance (red/yellow/green), and filtered pulse plot.
-- Click **Record 30s Session** to save a 30-second timeline (BPM, chosen method/ROI, lighting/motion quality) to `sessions/rppg_session_<timestamp>.csv` and download it from the browser.
 
-### 2. CLI Video / Camera Runner (`cli_video.py`)
+---
+
+## Running the Application & Tests
+
+### Launch the Streamlit Web App
 ```powershell
-# Run on a recorded video file
+python -m streamlit run rppg/app.py --server.port 8501
+```
+Then open `http://localhost:8501` in your browser.
+
+### Launch the Standalone Elderly Background Service (Optional)
+```powershell
+python -m rppg.elderly.service --db sessions/elderly_monitoring.db
+```
+
+### Run CLI Video Evaluation
+```powershell
 python rppg/cli_video.py path\to\face_video.mp4 --verbose
-
-# Run on webcam index 0 for 25 seconds
-python rppg/cli_video.py 0 --seconds 25 --verbose
+python diagnostics/diagnose_bpm.py
 ```
 
-### 3. Dataset Evaluation (`evaluate.py`)
-**A. Folder of videos + `ground_truth.csv`:**
+### Run the Automated Test Suite (`157` tests)
 ```powershell
-# 1. Generate a starter ground_truth.csv in your video folder
-python rppg/evaluate.py --dataset-dir path\to\videos --init-csv
-
-# 2. Fill in true_bpm, skin_tone (I-VI or Light/Medium/Dark), and lighting (bright/normal/dim), then run:
-python rppg/evaluate.py --dataset-dir path\to\videos --output-dir eval_results
-```
-
-**B. UBFC-rPPG dataset (DATASET_1 `gtdump.xmp` and DATASET_2 `ground_truth.txt`):**
-```powershell
-python rppg/evaluate.py --ubfc-dir path\to\UBFC_DATASET --output-dir eval_ubfc
-```
-Outputs `per_video_results.csv`, `method_comparison.csv` (GREEN vs CHROM vs POS vs Adaptive), `grouped_metrics.csv` (MAE by skin tone and lighting), `scatter_pred_vs_true.png`, and `bland_altman.png`.
-
-### 4. Step Verification Scripts & Unit Tests
-```powershell
-# Run the full automated test suite
 python -m pytest -v tests/
-
-# Probe local camera indices 0, 1, 2
-python scripts/verify_camera.py --list-cameras
-
-# Visual ROI + head pose check on webcam
-python scripts/verify_roi.py --source 0 --seconds 10 --show
-
-# Synthetic checks for methods, quality/flicker, motion gating, and guidance
-python scripts/verify_methods.py --synthetic
-python scripts/verify_quality.py --synthetic
-python scripts/verify_motion.py --synthetic
-python scripts/verify_guidance.py --synthetic
 ```
 
 ---
 
-## How the Signal Processing Works (Quick Viva Notes)
+## Privacy, Security & Limitations
 
-1. **Skin ROI Extraction (`roi.py`):** MediaPipe Face Mesh defines polygons on the **forehead**, **left cheek**, and **right cheek**, subtracting eyes, eyebrows, nostrils, and lips. Pixels are filtered using brightness-adaptive bounds (rejecting clipped glare and near-black hair/shadows relative to the ROI's own median luminance) with **no fixed skin-color thresholds**, so all skin tones work fairly.
-2. **Resampling (`signal_ext.py`):** Webcam frame intervals vary; irregular `(timestamp, RGB)` samples are linearly interpolated to a uniform `30 Hz` grid after discarding motion-corrupted frames.
-3. **rPPG Algorithms (`methods.py`):** Every `1.6 s` window is divided by its temporal mean (`C / mean(C)`), canceling skin-tone melanin baseline and overall brightness:
-   - **GREEN:** normalized green channel, detrended.
-   - **CHROM:** chrominance projection `X = 3Rn - 2Gn`, `Y = 1.5Rn + Gn - 1.5Bn`, `S = Xf - (std(Xf)/std(Yf)) * Yf` cancels common-mode `[k, k, k]` illumination/motion changes.
-   - **POS:** projects onto the plane orthogonal to `[1, 1, 1]` (`S1 = Gn - Bn`, `S2 = -2Rn + Gn + Bn`, `h = S1 + (std(S1)/std(S2)) * S2`) with overlap-add.
-   - All outputs are zero-phase Butterworth bandpass filtered (`0.7–4.0 Hz` = `42–240 BPM`) via `sosfiltfilt`.
-4. **Adaptive Welch Selection (`estimator.py`):** Computes Welch PSD (`nfft = 4096`) and harmonic SNR (power around `f0` and `2*f0` vs remaining band power) across all 3 methods × 3 ROIs, picks the highest-SNR candidate + agreeing consensus, rejects unphysical jumps (`> 10 BPM/s` unless SNR is high), and smooths with EMA.
-5. **Quality & Guidance (`quality.py`, `guidance.py`):** Subtracts correlated background brightness flicker, enlarges ROIs + extends window up to `20 s` in dim light (without histogram equalization), suppresses BPM when `> 20%` of the window is unstable or lighting is unusable, and surfaces one prioritized plain-word instruction.
-
----
-
-## Limitations
-
-- **Screening tool, not a medical device:** Cannot diagnose arrhythmias, atrial fibrillation, or clinical abnormalities.
-- **Physiological range:** Bandpass filtering (`0.7–4.0 Hz`) restricts estimates to **42–240 BPM** and assumes a periodic cardiac rhythm over the 8–20 s window.
-- **Motion sensitivity:** Continuous talking, chewing, head shaking, or handheld camera shake corrupts the subtle (~0.5–1%) pulsatile skin color modulation.
-- **Severe lighting & heavy compression:** Pitch-dark rooms, harsh clipping/glare, strong colored disco/RGB lighting, or aggressive video compression (heavy H.264/MJPEG quantization) degrade SNR.
-- **Camera hardware locks:** Some laptop webcams ignore OpenCV's `CAP_PROP_AUTO_EXPOSURE` / `CAP_PROP_AUTO_WB` requests; auto-exposure pumping during movement can mask the pulse.
-- **Unverified real-video metrics:** Synthetic tests validate signal math and logic, while real-world MAE across skin tones and lighting conditions must be measured on real videos using `rppg/evaluate.py`.
+- **Local-First & Consent-Gated:** Camera processing runs locally in Python/OpenCV/MediaPipe. Passive Elderly Monitoring requires informed consent and displays active monitoring banners; private video frames are never uploaded externally by default.
+- **Credential Protection:** RTSP passwords and caregiver API keys are redacted (`***@`) in UI labels/logs and excluded from Git via `.gitignore` (`.env`, `sessions/.elderly_secrets.json`, `sessions/*.db*`, `sessions/*.csv`, `sessions/*.json`).
+- **Screening Aid Only:** Contactless camera photoplethysmography (`GREEN`/`CHROM`/`POS`) is sensitive to severe motion, heavy video compression, pitch-dark lighting, and unstable auto-exposure cameras. SpO2 requires a hardware pulse oximeter, and unvalidated camera HRV frailty/emergency auto-dialing is intentionally restricted.

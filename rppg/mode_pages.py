@@ -14,6 +14,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from rppg.camera import VideoSource, estimate_fps_from_timestamps, parse_source
+from rppg.elderly.dashboard import render_elderly_dashboard
 from rppg.estimator import MeasurementResult, MeasurementSession, RPPGPipeline, snr_db_to_confidence
 from rppg.fitness import (
     CUSTOM_ACTIVITY_CATEGORY,
@@ -22,12 +23,14 @@ from rppg.fitness import (
     RecoverySample,
     append_fitness_session,
     append_resting_baseline,
+    baseline_samples_from_history_record,
     build_breathing_pacer_html,
     build_exercise_config,
     build_exercise_recovery_figure,
     build_fitness_history_trends_figure,
     build_fitness_summary_csv_text,
     build_fitness_summary_pdf_bytes,
+    build_interactive_recovery_chart_html,
     build_recovery_interpretation,
     build_seven_day_resting_figure,
     compare_resting_baseline,
@@ -45,6 +48,7 @@ from rppg.fitness import (
     format_duration_human,
     format_fitness_history_entry_line,
     format_opt_bpm,
+    generate_fitness_session_id,
     get_exercise_context_explanation,
     is_valid_recovery_reading,
     load_fitness_sessions,
@@ -53,7 +57,6 @@ from rppg.fitness import (
     summarize_fitness_signal_quality,
 )
 from rppg.modes import (
-    ElderlyMonitor,
     append_session_history,
     build_telemedicine_csv_text,
     build_telemedicine_pdf_bytes,
@@ -84,11 +87,16 @@ def _init_mode_state() -> None:
         "fitness_before_confidence": None,
         "fitness_before_confidence_level": "",
         "fitness_before_timestamp": "",
+        "fitness_before_samples": [],
         "fitness_exercise_active": False,
         "fitness_exercise_started_epoch": None,
         "fitness_exercise_completed_epoch": None,
         "fitness_recovery_points": [],
         "fitness_recovery_samples": [],
+        "fitness_active_session_id": "",
+        "fitness_recovery_target_sec": 120,
+        "fitness_camera_source_type": "",
+        "fitness_last_tech_debug": None,
         "fitness_excl_low_conf": 0,
         "fitness_excl_motion": 0,
         "fitness_excl_other": 0,
@@ -201,151 +209,18 @@ def render_elderly_monitoring_page(
     draw_overlay_fn: Callable,
     should_refresh_fn: Callable,
 ) -> None:
-    """Elderly/home continuous monitoring: logs BPM every minute, day chart, 3-in-a-row alert."""
+    """Delegate Elderly / Home Monitoring UI to modular Phase 1+ dashboard."""
     _init_mode_state()
-    st.subheader("Elderly / Home Monitoring Mode — Continuous Daily Trend")
-    st.caption(
-        "Solves the real-world problem of passive ambient heart-rate check-ins for older adults living independently "
-        "without needing to remember wristwatches or chest straps."
+    render_elderly_dashboard(
+        repo_root=repo_root,
+        selected_source=selected_source,
+        temp_upload_path=temp_upload_path,
+        motion_high_thr=motion_high_thr,
+        motion_low_thr=motion_low_thr,
+        max_jump_bpm_per_sec=max_jump_bpm_per_sec,
+        draw_overlay_fn=draw_overlay_fn,
+        should_refresh_fn=should_refresh_fn,
     )
-    log_path = repo_root / "sessions" / "elderly_day_log.csv"
-
-    b1, b2, b3 = st.columns(3)
-    if b1.button("Start Home Monitoring", type="primary", use_container_width=True):
-        st.session_state.elderly_alert = None
-        st.session_state.running = True
-    if b2.button("Stop Home Monitoring", use_container_width=True):
-        st.session_state.running = False
-    if b3.button("Clear Day Log", use_container_width=True):
-        st.session_state.elderly_entries = []
-        st.session_state.elderly_alert = None
-        if log_path.exists():
-            log_path.unlink()
-        st.rerun()
-
-    alert_ph = st.empty()
-    col_v, col_c = st.columns([1.1, 1.1])
-    with col_v:
-        video_ph = st.empty()
-        status_ph = st.empty()
-    with col_c:
-        chart_ph = st.empty()
-        table_ph = st.empty()
-
-    if st.session_state.running and st.session_state.get("fitness_running_owner", "recovery") == "recovery":
-        if selected_source is None:
-            st.error("Select a valid camera, stream, or video in the sidebar.")
-            st.session_state.running = False
-        else:
-            monitor = ElderlyMonitor(log_interval_sec=60.0, high_bpm=110.0, low_bpm=45.0, consecutive_needed=3)
-            monitor.entries = list(st.session_state.elderly_entries)
-            last_ui_ts: Optional[float] = None
-            loop_times: Deque[float] = deque(maxlen=60)
-            use_threaded = parse_source(selected_source)[1] in ("camera", "stream")
-            try:
-                with VideoSource(selected_source, threaded=use_threaded) as src, RPPGPipeline(
-                    pulse_refresh_sec=1.0,
-                    motion_high_threshold=motion_high_thr,
-                    motion_low_threshold=motion_low_thr,
-                    max_jump_bpm_per_sec=max_jump_bpm_per_sec,
-                    landmark_detect_width=480,
-                ) as pipe:
-                    for pkt in src.frames():
-                        if not st.session_state.running:
-                            break
-                        loop_times.append(time.perf_counter())
-                        real_fps = (
-                            estimate_fps_from_timestamps(list(loop_times))
-                            if (use_threaded and len(loop_times) >= 5)
-                            else src.effective_fps
-                        )
-                        out = pipe.process_frame(pkt.frame, pkt.timestamp)
-                        vis = draw_overlay_fn(pkt.frame, out, fps=real_fps)
-                        video_ph.image(vis, channels="RGB", use_container_width=True)
-
-                        active_bpm = out.estimate.bpm if out.guidance.show_bpm else None
-                        if monitor.maybe_log(pkt.timestamp, active_bpm, out.guidance.confidence, csv_path=log_path):
-                            st.session_state.elderly_entries = list(monitor.entries)
-                            st.session_state.elderly_alert = monitor.check_alert()
-
-                        if should_refresh_fn(pkt.timestamp, last_ui_ts, 1.0):
-                            last_ui_ts = pkt.timestamp
-                            if st.session_state.elderly_alert:
-                                alert_ph.error(st.session_state.elderly_alert)
-                            else:
-                                next_in = (
-                                    max(0.0, 60.0 - (pkt.timestamp - monitor.last_log_ts))
-                                    if monitor.last_log_ts is not None
-                                    else 0.0
-                                )
-                                alert_ph.info(f"Monitoring active — {len(monitor.entries)} minute logs saved (next log in {next_in:.0f} s).")
-
-                            bpm_txt = f"{out.estimate.bpm:.1f} BPM" if out.estimate.bpm is not None else "Collecting..."
-                            status_ph.caption(f"Current live BPM: **{bpm_txt}** | Alert rule: 3 consecutive >110 or <45 BPM")
-
-                            fig, ax = plt.subplots(figsize=(5.4, 2.8), dpi=100)
-                            if monitor.entries:
-                                xs = list(range(len(monitor.entries)))
-                                ys = [float(e["bpm"]) for e in monitor.entries]
-                                ax.plot(xs, ys, marker="o", color="#1565C0", linewidth=1.8)
-                                ax.axhline(110.0, color="#DC2626", linestyle="--", linewidth=1.0, label="110 BPM limit")
-                                ax.axhline(45.0, color="#2563EB", linestyle="--", linewidth=1.0, label="45 BPM limit")
-                                ax.set_xticks(xs)
-                                ax.set_xticklabels([e["time"] for e in monitor.entries], rotation=35, fontsize=7)
-                                ax.legend(fontsize=8)
-                            else:
-                                ax.text(0.5, 0.5, "Waiting for first 1-minute reading...", ha="center", va="center", transform=ax.transAxes)
-                            ax.set_title("Home Monitoring Day Trend (1-min intervals)", fontsize=10)
-                            ax.set_ylabel("BPM", fontsize=8)
-                            ax.grid(True, linestyle="--", alpha=0.35)
-                            fig.tight_layout()
-                            chart_ph.pyplot(fig, use_container_width=True)
-                            plt.close(fig)
-                            if monitor.entries:
-                                table_ph.dataframe(monitor.entries, use_container_width=True)
-
-                        if src.source_kind == "file":
-                            time.sleep(min(0.04, 0.5 / (src.effective_fps or 25.0)))
-            except Exception as exc:
-                st.error(f"Stream error: {exc}")
-            finally:
-                st.session_state.running = False
-                if (
-                    not is_baseline
-                    and len(rec_samples) >= 3
-                    and st.session_state.get("fitness_saved_sample_count", -1) != len(rec_samples)
-                ):
-                    fin_metrics = compute_exercise_recovery_metrics(
-                        baseline_bpm=st.session_state.fitness_before_bpm,
-                        baseline_confidence=st.session_state.fitness_before_confidence,
-                        baseline_confidence_level=st.session_state.fitness_before_confidence_level,
-                        baseline_timestamp=st.session_state.fitness_before_timestamp,
-                        samples=rec_samples,
-                        excluded_low_confidence=st.session_state.fitness_excl_low_conf,
-                        excluded_motion=st.session_state.fitness_excl_motion,
-                        excluded_other=st.session_state.fitness_excl_other,
-                    )
-                    fin_dur = compute_actual_exercise_duration_sec(
-                        st.session_state.get("fitness_exercise_started_epoch"),
-                        st.session_state.get("fitness_exercise_completed_epoch"),
-                    )
-                    saved_fin = _persist_completed_fitness_session(
-                        repo_root=eff_root,
-                        metrics=fin_metrics,
-                        samples=rec_samples,
-                        cfg=cfg,
-                        actual_duration_sec=fin_dur,
-                    )
-                    st.session_state.fitness_saved_session_id = str(saved_fin["session_id"])
-                    st.session_state.fitness_saved_sample_count = len(rec_samples)
-                if temp_upload_path is not None and temp_upload_path.exists():
-                    temp_upload_path.unlink(missing_ok=True)
-    else:
-        video_ph.info("Click **Start Home Monitoring** to log a BPM reading every minute.")
-        if st.session_state.elderly_alert:
-            alert_ph.error(st.session_state.elderly_alert)
-        if st.session_state.elderly_entries:
-            table_ph.dataframe(st.session_state.elderly_entries, use_container_width=True)
 
 
 def _render_fitness_exercise_config() -> Dict[str, object]:
@@ -419,6 +294,105 @@ def _render_fitness_exercise_config() -> Dict[str, object]:
     return cfg
 
 
+def _describe_roi_status(rois: Dict[str, object], name: str) -> str:
+    roi = rois.get(name) if rois else None
+    if roi is None:
+        return "Not detected"
+    px = int(getattr(roi, "valid_pixels", 0))
+    tot = int(getattr(roi, "total_pixels", 0))
+    qs = float(getattr(roi, "quality_score", 0.0))
+    st_lbl = str(getattr(roi, "quality_status", "unknown"))
+    return f"{st_lbl} ({qs * 100:.0f}%, {px}/{max(tot, px)} px)"
+
+
+def _build_tech_debug_snapshot(
+    out,
+    *,
+    video_fps: Optional[float],
+    processing_fps: Optional[float],
+    frames_collected: int,
+    meas_duration_s: float,
+    valid_count: int,
+    rejected_count: int,
+    latest_rej_reason: str,
+) -> Dict[str, object]:
+    """Collect all 19 Module 6 facial measurement & rPPG diagnostic fields from real runtime state."""
+    roi_res = out.roi_result
+    qual = out.quality
+    est = out.estimate
+    face_ok = bool(roi_res.face_detected)
+    rois = roi_res.rois if face_ok and roi_res.rois else {}
+
+    snr_val = est.snr_db
+    if snr_val is None:
+        sig_q = "Waiting / Collecting"
+    elif snr_val >= 3.0 and est.confidence >= 0.65:
+        sig_q = f"Good ({snr_val:.1f} dB)"
+    elif snr_val >= 0.0 and est.confidence >= 0.40:
+        sig_q = f"Fair ({snr_val:.1f} dB)"
+    else:
+        sig_q = f"Low ({snr_val:.1f} dB)"
+
+    algo_str = (
+        f"{est.method} on {est.roi}"
+        if est.method
+        else f"{out.pulse_method or 'POS'} ({out.pulse_roi or 'warming_up'})"
+    )
+    peak_hz = est.peak_freq_hz if getattr(est, "peak_freq_hz", None) is not None else (est.bpm / 60.0 if est.bpm else None)
+
+    rej_reason = latest_rej_reason or (est.status if est.status not in ("ready", "ok") else "None")
+    return {
+        "Face detected": f"YES ({getattr(roi_res, 'detection_backend', 'mediapipe')})" if face_ok else "NO",
+        "Face tracking stability": f"{float(getattr(roi_res, 'tracking_stability', 0.0)) * 100:.0f}%"
+        + (" (tracking reset)" if getattr(roi_res, "tracking_reset", False) else ""),
+        "Forehead ROI status": _describe_roi_status(rois, "forehead"),
+        "Left cheek ROI status": _describe_roi_status(rois, "left_cheek"),
+        "Right cheek ROI status": _describe_roi_status(rois, "right_cheek"),
+        "Actual video FPS": f"{float(video_fps):.1f} FPS" if video_fps else "N/A",
+        "Processing FPS": f"{float(processing_fps):.1f} FPS" if processing_fps else "N/A",
+        "Frames collected": int(frames_collected),
+        "Measurement duration": f"{float(meas_duration_s):.1f} s",
+        "Motion score": f"{float(roi_res.normalized_movement):.4f} ({getattr(qual, 'motion_level', qual.motion_state)})",
+        "Lighting quality": f"{qual.lighting_state} (luma {qual.face_brightness:.0f}, stability {float(getattr(qual, 'illumination_stability', 1.0)) * 100:.0f}%)",
+        "Signal quality": sig_q,
+        "Current rPPG algorithm": algo_str,
+        "Estimated pulse frequency": f"{peak_hz:.3f} Hz" if peak_hz is not None else "--",
+        "Current estimated BPM": f"{est.bpm:.1f} BPM" if est.bpm is not None else "--",
+        "Confidence score": f"{float(est.confidence) * 100:.0f}%",
+        "Valid measurements": int(valid_count),
+        "Rejected measurements": int(rejected_count),
+        "Reason for rejection": str(rej_reason),
+    }
+
+
+def _render_tech_debug_panel(placeholder, snap: Optional[Dict[str, object]]) -> None:
+    if not snap:
+        placeholder.caption("Start Stage 1 or Stage 2 measurement to inspect live face, ROI, FPS, and rPPG telemetry.")
+        return
+    rows = [{"Metric": k, "Live Value": str(v)} for k, v in snap.items()]
+    placeholder.dataframe(rows, use_container_width=True, hide_index=True)
+
+
+def _render_interactive_recovery_chart(
+    placeholder,
+    metrics,
+    samples: List[RecoverySample],
+    baseline_samples: List[RecoverySample],
+    *,
+    chart_title: str = "Combined Before-Exercise Baseline & Post-Exercise Recovery",
+    component_id: str = "pulse_rec_live",
+) -> None:
+    html_str = build_interactive_recovery_chart_html(
+        metrics,
+        samples,
+        baseline_samples=baseline_samples,
+        chart_title=chart_title,
+        component_id=component_id,
+    )
+    with placeholder.container():
+        components.html(html_str, height=485)
+
+
 def _persist_completed_fitness_session(
     *,
     repo_root: Path,
@@ -426,6 +400,10 @@ def _persist_completed_fitness_session(
     samples: List[RecoverySample],
     cfg: Dict[str, object],
     actual_duration_sec: Optional[float],
+    baseline_samples: List[RecoverySample] = (),
+    session_id: Optional[str] = None,
+    camera_source_type: str = "",
+    exercise_completed_epoch: Optional[float] = None,
 ) -> Dict[str, object]:
     """Append Fitness session to fitness_sessions.json and a summary row to session_history.csv."""
     rec = create_fitness_session_record(
@@ -433,6 +411,10 @@ def _persist_completed_fitness_session(
         samples=samples,
         config=cfg,
         actual_duration_sec=actual_duration_sec,
+        baseline_samples=baseline_samples,
+        session_id=session_id or None,
+        camera_source_type=camera_source_type,
+        exercise_completed_epoch=exercise_completed_epoch,
     )
     saved = append_fitness_session(default_fitness_history_path(repo_root), rec)
 
@@ -474,7 +456,7 @@ def _render_exercise_recovery_tab(
     render_guidance_fn: Callable,
     should_refresh_fn: Callable,
 ) -> None:
-    """Tab 1: Exercise-aware Before vs After recovery tracking & session dashboard."""
+    """Tab 1: Exercise-aware Before vs After recovery tracking & interactive cursor dashboard."""
     cfg = _render_fitness_exercise_config()
 
     stage = st.radio(
@@ -483,8 +465,8 @@ def _render_exercise_recovery_tab(
         horizontal=True,
     )
 
-    # Compact activity transition controls (start exercise after baseline -> mark completion for Stage 2 timing)
-    w1, w2, w3 = st.columns([1.15, 1.15, 1.3])
+    # Compact activity transition controls + configurable recovery target duration
+    w1, w2, w3, w4 = st.columns([1.0, 1.15, 0.85, 1.2])
     if w1.button("Start Exercise", use_container_width=True, key="fitness_start_ex_btn"):
         st.session_state.fitness_exercise_started_epoch = time.time()
         st.session_state.fitness_exercise_completed_epoch = None
@@ -494,8 +476,27 @@ def _render_exercise_recovery_tab(
     if w2.button("Finish Exercise (Start Recovery Clock)", use_container_width=True, key="fitness_finish_ex_btn"):
         st.session_state.fitness_exercise_completed_epoch = time.time()
         st.session_state.fitness_exercise_active = False
+        st.session_state.fitness_recovery_points = []
+        st.session_state.fitness_recovery_samples = []
+        st.session_state.fitness_excl_low_conf = 0
+        st.session_state.fitness_excl_motion = 0
+        st.session_state.fitness_excl_other = 0
+        st.session_state.fitness_saved_session_id = ""
+        st.session_state.fitness_saved_sample_count = -1
+        st.session_state.fitness_active_session_id = generate_fitness_session_id()
         st.rerun()
-    with w3:
+    rec_target_sec = int(
+        w3.number_input(
+            "Recovery Duration (s)",
+            min_value=30,
+            max_value=300,
+            value=int(st.session_state.get("fitness_recovery_target_sec", 120)),
+            step=30,
+            key="fitness_recovery_target_input",
+        )
+    )
+    st.session_state.fitness_recovery_target_sec = rec_target_sec
+    with w4:
         if st.session_state.fitness_exercise_active and st.session_state.fitness_exercise_started_epoch:
             active_s = max(0.0, time.time() - float(st.session_state.fitness_exercise_started_epoch))
             st.info(f"Activity timer active ({active_s:.0f}s elapsed). Click **Finish Exercise** when done.")
@@ -505,12 +506,13 @@ def _render_exercise_recovery_tab(
         elif st.session_state.fitness_before_bpm is not None:
             st.caption("Baseline captured. Perform your activity, or click **Start Exercise** to time it.")
         else:
-            st.caption("Measure Stage 1 baseline first, then perform your selected activity.")
+            st.caption("Measure Stage 1 baseline (20–30s) first, then perform your selected activity.")
 
     c1, c2, c3 = st.columns(3)
     if c1.button("Start Stage Measurement", type="primary", use_container_width=True):
         if stage.startswith("1."):
             st.session_state.fitness_baseline_fail_msg = ""
+            st.session_state.fitness_before_samples = []
         else:
             st.session_state.fitness_recovery_points = []
             st.session_state.fitness_recovery_samples = []
@@ -519,6 +521,8 @@ def _render_exercise_recovery_tab(
             st.session_state.fitness_excl_other = 0
             st.session_state.fitness_saved_session_id = ""
             st.session_state.fitness_saved_sample_count = -1
+            if not st.session_state.get("fitness_active_session_id"):
+                st.session_state.fitness_active_session_id = generate_fitness_session_id()
             if st.session_state.fitness_exercise_completed_epoch is None:
                 st.session_state.fitness_exercise_completed_epoch = time.time()
             st.session_state.fitness_exercise_active = False
@@ -531,11 +535,15 @@ def _render_exercise_recovery_tab(
         st.session_state.fitness_before_confidence = None
         st.session_state.fitness_before_confidence_level = ""
         st.session_state.fitness_before_timestamp = ""
+        st.session_state.fitness_before_samples = []
         st.session_state.fitness_exercise_active = False
         st.session_state.fitness_exercise_started_epoch = None
         st.session_state.fitness_exercise_completed_epoch = None
         st.session_state.fitness_recovery_points = []
         st.session_state.fitness_recovery_samples = []
+        st.session_state.fitness_active_session_id = ""
+        st.session_state.fitness_camera_source_type = ""
+        st.session_state.fitness_last_tech_debug = None
         st.session_state.fitness_excl_low_conf = 0
         st.session_state.fitness_excl_motion = 0
         st.session_state.fitness_excl_other = 0
@@ -545,15 +553,21 @@ def _render_exercise_recovery_tab(
         st.session_state.running = False
         st.rerun()
 
-    col_v, col_m = st.columns([1.2, 1.0])
+    col_v, col_m = st.columns([1.15, 1.0])
     with col_v:
         video_ph = st.empty()
         guidance_ph = st.empty()
         prog_ph = st.empty()
     with col_m:
         bpm_ph = st.empty()
+        qual_card_ph = st.empty()
         summary_ph = st.empty()
-        curve_ph = st.empty()
+
+    # Large full-width Interactive Combined Recovery Graph + Collapsible Debug Panel
+    st.markdown("#### Interactive Baseline & Recovery Graph")
+    curve_ph = st.empty()
+    with st.expander("Technical rPPG & ROI Debugging Panel", expanded=False):
+        tech_debug_ph = st.empty()
 
     if st.session_state.running and st.session_state.get("fitness_running_owner", "recovery") == "recovery":
         if selected_source is None:
@@ -561,40 +575,86 @@ def _render_exercise_recovery_tab(
             st.session_state.running = False
         else:
             is_baseline = stage.startswith("1.")
-            meas = MeasurementSession(target_clean_sec=30.0, max_total_sec=60.0, min_segment_snr_db=min_seg_snr_db)
+            src_kind_parsed = parse_source(selected_source)[1]
+            src_label_map = {"camera": "Webcam", "stream": "IP / RTSP Stream", "file": "Uploaded Video"}
+            st.session_state.fitness_camera_source_type = src_label_map.get(src_kind_parsed, str(src_kind_parsed))
+
+            meas = MeasurementSession(target_clean_sec=25.0, max_total_sec=55.0, min_segment_snr_db=min_seg_snr_db)
             if is_baseline:
                 meas.start()
             elif st.session_state.fitness_exercise_completed_epoch is None:
                 st.session_state.fitness_exercise_completed_epoch = time.time()
 
+            session_id_cur = st.session_state.get("fitness_active_session_id") or generate_fitness_session_id()
+            st.session_state.fitness_active_session_id = session_id_cur
+
             last_ui_ts: Optional[float] = None
+            last_sample_tick_ts: Optional[float] = None
             first_pkt_ts: Optional[float] = None
             capture_start_wall = time.time()
             completed_epoch = float(st.session_state.fitness_exercise_completed_epoch or capture_start_wall)
             rec_pts: List[Tuple[float, float]] = list(st.session_state.fitness_recovery_points)
             rec_samples: List[RecoverySample] = list(st.session_state.fitness_recovery_samples)
+            base_samples: List[RecoverySample] = list(st.session_state.fitness_before_samples)
+            base_valid_count = 0
+            base_rejected_count = 0
+            latest_rej_reason = "None"
+            frames_collected = 0
             loop_times: Deque[float] = deque(maxlen=60)
-            use_threaded = parse_source(selected_source)[1] in ("camera", "stream")
-            try:
-                with VideoSource(selected_source, threaded=use_threaded) as src, RPPGPipeline(
+            proc_start_times: Deque[float] = deque(maxlen=60)
+            use_threaded = src_kind_parsed in ("camera", "stream")
+
+            # Stage 2 recovery uses rolling 10s overlapping windows updated every 2s & fast HR-shift responsiveness
+            pipe_kwargs = (
+                dict(
+                    window_sec=12.0,
+                    dim_window_sec=18.0,
+                    min_window_sec=8.0,
+                    update_interval_sec=2.0,
                     pulse_refresh_sec=1.0,
                     motion_high_threshold=motion_high_thr,
                     motion_low_threshold=motion_low_thr,
-                    max_jump_bpm_per_sec=max_jump_bpm_per_sec,
+                    max_jump_bpm_per_sec=max(12.0, max_jump_bpm_per_sec),
                     landmark_detect_width=480,
-                ) as pipe:
+                    use_quality_weighted_roi=True,
+                )
+                if is_baseline
+                else dict(
+                    window_sec=10.0,
+                    dim_window_sec=14.0,
+                    min_window_sec=6.0,
+                    update_interval_sec=2.0,
+                    pulse_refresh_sec=1.0,
+                    motion_high_threshold=motion_high_thr,
+                    motion_low_threshold=motion_low_thr,
+                    max_jump_bpm_per_sec=max(18.0, max_jump_bpm_per_sec),
+                    landmark_detect_width=480,
+                    use_quality_weighted_roi=True,
+                )
+            )
+            try:
+                with VideoSource(selected_source, threaded=use_threaded) as src, RPPGPipeline(**pipe_kwargs) as pipe:
                     for pkt in src.frames():
                         if not st.session_state.running:
                             break
+                        frames_collected += 1
                         if first_pkt_ts is None:
                             first_pkt_ts = float(pkt.timestamp)
-                        loop_times.append(time.perf_counter())
+                        now_mono = time.perf_counter()
+                        loop_times.append(now_mono)
+                        out = pipe.process_frame(pkt.frame, pkt.timestamp)
+                        proc_start_times.append(time.perf_counter())
+
                         real_fps = (
                             estimate_fps_from_timestamps(list(loop_times))
                             if (use_threaded and len(loop_times) >= 5)
                             else src.effective_fps
                         )
-                        out = pipe.process_frame(pkt.frame, pkt.timestamp)
+                        proc_fps = (
+                            estimate_fps_from_timestamps(list(proc_start_times))
+                            if len(proc_start_times) >= 5
+                            else real_fps
+                        )
                         vis = draw_overlay_fn(pkt.frame, out, fps=real_fps)
                         video_ph.image(vis, channels="RGB", use_container_width=True)
 
@@ -603,13 +663,56 @@ def _render_exercise_recovery_tab(
                             if m_state in ("completed", "failed"):
                                 res = meas.result
                                 if res and res.status == "completed" and res.final_bpm is not None:
-                                    kept_confs = [snr_db_to_confidence(s.snr_db) for s in res.segments if s.kept]
-                                    base_conf = float(np.mean(kept_confs)) if kept_confs else float(out.estimate.confidence)
-                                    st.session_state.fitness_before_bpm = float(res.final_bpm)
-                                    st.session_state.fitness_before_confidence = base_conf
-                                    st.session_state.fitness_before_confidence_level = res.confidence_level
-                                    st.session_state.fitness_before_timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                                    st.session_state.fitness_baseline_fail_msg = ""
+                                    # Build negative-time baseline curve points strictly from valid measurements/segments
+                                    final_base: List[RecoverySample] = []
+                                    if base_samples:
+                                        end_b = base_samples[-1].elapsed_sec
+                                        for bs in base_samples:
+                                            rel_neg = -max(1.0, round(end_b - bs.elapsed_sec + 1.0, 1))
+                                            final_base.append(
+                                                RecoverySample(
+                                                    elapsed_sec=rel_neg,
+                                                    bpm=bs.bpm,
+                                                    confidence=bs.confidence,
+                                                    timestamp_epoch=bs.timestamp_epoch,
+                                                    series="baseline",
+                                                    signal_quality_label=bs.signal_quality_label,
+                                                    face_stability=bs.face_stability,
+                                                    motion_score=bs.motion_score,
+                                                    window_duration_s=bs.window_duration_s,
+                                                    session_id=session_id_cur,
+                                                )
+                                            )
+                                    else:
+                                        for seg in res.segments:
+                                            if seg.kept:
+                                                rel_neg = -max(1.0, round(res.clean_seconds - seg.clean_end_s + 1.0, 1))
+                                                seg_conf = snr_db_to_confidence(seg.snr_db)
+                                                final_base.append(
+                                                    RecoverySample(
+                                                        elapsed_sec=rel_neg,
+                                                        bpm=float(seg.bpm),
+                                                        confidence=float(seg_conf),
+                                                        timestamp_epoch=time.time(),
+                                                        series="baseline",
+                                                        signal_quality_label="High" if seg_conf >= 0.70 else "Medium",
+                                                        window_duration_s=10.0,
+                                                        session_id=session_id_cur,
+                                                    )
+                                                )
+                                    if final_base or len([s for s in res.segments if s.kept]) > 0:
+                                        kept_confs = [snr_db_to_confidence(s.snr_db) for s in res.segments if s.kept]
+                                        base_conf = float(np.mean(kept_confs)) if kept_confs else float(out.estimate.confidence)
+                                        st.session_state.fitness_before_bpm = float(res.final_bpm)
+                                        st.session_state.fitness_before_confidence = base_conf
+                                        st.session_state.fitness_before_confidence_level = res.confidence_level
+                                        st.session_state.fitness_before_timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                                        st.session_state.fitness_before_samples = final_base
+                                        st.session_state.fitness_baseline_fail_msg = ""
+                                    else:
+                                        st.session_state.fitness_baseline_fail_msg = (
+                                            "Baseline measurement had insufficient clean signal quality to store. Hold still and retry Stage 1."
+                                        )
                                 else:
                                     reason_txt = res.failure_reason if res and res.failure_reason else "insufficient clean readings"
                                     st.session_state.fitness_baseline_fail_msg = (
@@ -618,19 +721,58 @@ def _render_exercise_recovery_tab(
                                 st.session_state.running = False
                                 st.rerun()
 
-                        if should_refresh_fn(pkt.timestamp, last_ui_ts, 1.0):
-                            last_ui_ts = pkt.timestamp
-                            render_bpm_fn(bpm_ph, out)
-                            render_guidance_fn(guidance_ph, out.guidance, out.quality)
+                        # Sample every 2.0s cleanly for BOTH Baseline readings & Stage 2 Recovery readings
+                        if should_refresh_fn(pkt.timestamp, last_sample_tick_ts, 2.0):
+                            last_sample_tick_ts = pkt.timestamp
+                            is_valid, rej_reason = is_valid_recovery_reading(out)
+                            snr_db = out.estimate.snr_db
+                            sq_label = (
+                                "High"
+                                if (snr_db is not None and snr_db >= 3.0 and out.estimate.confidence >= 0.65)
+                                else ("Medium" if out.estimate.confidence >= 0.40 else "Low")
+                            )
+                            win_dur = float(getattr(out.estimate, "window_duration_s", 0.0) or out.estimate.clean_duration_s or 10.0)
 
                             if is_baseline:
-                                pct = float(np.clip(meas.clean_seconds / meas.target_clean_sec, 0.0, 1.0))
-                                prog_ph.progress(pct, text=f"Baseline before exercise: {meas.clean_seconds:.1f}s / 30.0s clean")
+                                b_elapsed = max(0.0, float(pkt.timestamp) - float(first_pkt_ts))
+                                if is_valid and out.estimate.bpm is not None:
+                                    base_valid_count += 1
+                                    base_samples.append(
+                                        RecoverySample(
+                                            elapsed_sec=round(b_elapsed, 1),
+                                            bpm=float(out.estimate.bpm),
+                                            confidence=float(out.estimate.confidence),
+                                            timestamp_epoch=time.time(),
+                                            series="baseline",
+                                            signal_quality_label=sq_label,
+                                            face_stability=float(getattr(out.roi_result, "tracking_stability", 1.0)),
+                                            motion_score=float(out.roi_result.normalized_movement),
+                                            window_duration_s=win_dur,
+                                            session_id=session_id_cur,
+                                        )
+                                    )
+                                    # Preview anchored negatively until finalized
+                                    end_b = base_samples[-1].elapsed_sec
+                                    preview_base = [
+                                        RecoverySample(
+                                            elapsed_sec=-max(1.0, round(end_b - x.elapsed_sec + 1.0, 1)),
+                                            bpm=x.bpm,
+                                            confidence=x.confidence,
+                                            timestamp_epoch=x.timestamp_epoch,
+                                            series="baseline",
+                                            signal_quality_label=x.signal_quality_label,
+                                            window_duration_s=x.window_duration_s,
+                                        )
+                                        for x in base_samples
+                                    ]
+                                    st.session_state.fitness_before_samples = preview_base
+                                else:
+                                    base_rejected_count += 1
+                                    latest_rej_reason = rej_reason
                             else:
                                 elapsed_after_ex = max(0.0, capture_start_wall - completed_epoch) + max(
                                     0.0, float(pkt.timestamp) - float(first_pkt_ts)
                                 )
-                                is_valid, rej_reason = is_valid_recovery_reading(out)
                                 if is_valid and out.estimate.bpm is not None:
                                     t_stamp = round(elapsed_after_ex, 1)
                                     val_bpm = float(out.estimate.bpm)
@@ -640,12 +782,19 @@ def _render_exercise_recovery_tab(
                                             bpm=val_bpm,
                                             confidence=float(out.estimate.confidence),
                                             timestamp_epoch=time.time(),
+                                            series="recovery",
+                                            signal_quality_label=sq_label,
+                                            face_stability=float(getattr(out.roi_result, "tracking_stability", 1.0)),
+                                            motion_score=float(out.roi_result.normalized_movement),
+                                            window_duration_s=win_dur,
+                                            session_id=session_id_cur,
                                         )
                                     )
                                     rec_pts.append((t_stamp, val_bpm))
                                     st.session_state.fitness_recovery_samples = rec_samples
                                     st.session_state.fitness_recovery_points = rec_pts
                                 else:
+                                    latest_rej_reason = rej_reason
                                     if rej_reason == "low_confidence":
                                         st.session_state.fitness_excl_low_conf += 1
                                     elif rej_reason == "motion_corrupted":
@@ -659,23 +808,90 @@ def _render_exercise_recovery_tab(
                                     baseline_confidence_level=st.session_state.fitness_before_confidence_level,
                                     baseline_timestamp=st.session_state.fitness_before_timestamp,
                                     samples=rec_samples,
+                                    baseline_samples=st.session_state.fitness_before_samples,
                                     excluded_low_confidence=st.session_state.fitness_excl_low_conf,
                                     excluded_motion=st.session_state.fitness_excl_motion,
                                     excluded_other=st.session_state.fitness_excl_other,
                                 )
-                                fig = build_exercise_recovery_figure(live_metrics, rec_samples)
-                                curve_ph.pyplot(fig, use_container_width=True)
-                                plt.close(fig)
-                                prog_ph.info(
-                                    f"Recovery clock: **{elapsed_after_ex:.0f}s** since exercise completion | "
-                                    f"Valid points: **{len(rec_samples)}** | Excluded (motion/low-conf): **{live_metrics.excluded_points_count}**"
-                                    + (f" (latest excluded: `{rej_reason}`)" if not is_valid else "")
+                                _render_interactive_recovery_chart(
+                                    curve_ph,
+                                    live_metrics,
+                                    rec_samples,
+                                    st.session_state.fitness_before_samples,
+                                    component_id="pulse_rec_live_chart",
                                 )
+                                pct_rec = float(np.clip(elapsed_after_ex / max(float(rec_target_sec), 1.0), 0.0, 1.0))
+                                prog_ph.progress(
+                                    pct_rec,
+                                    text=(
+                                        f"Recovery: {elapsed_after_ex:.0f}s / {rec_target_sec}s | "
+                                        f"Valid: {len(rec_samples)} | Excluded: {live_metrics.excluded_points_count}"
+                                        + (f" ({rej_reason})" if not is_valid else "")
+                                    ),
+                                )
+                                if elapsed_after_ex >= float(rec_target_sec):
+                                    st.session_state.running = False
+                                    break
+
+                        if should_refresh_fn(pkt.timestamp, last_ui_ts, 1.0):
+                            last_ui_ts = pkt.timestamp
+                            render_bpm_fn(bpm_ph, out)
+                            render_guidance_fn(guidance_ph, out.guidance, out.quality)
+                            snr_v = out.estimate.snr_db
+                            bar_r = snr_db_to_bar_ratio(snr_v)
+                            qual_card_ph.progress(
+                                bar_r,
+                                text=f"Signal Quality: {out.quality.lighting_state} / {out.quality.motion_state}"
+                                + (f" | SNR {snr_v:.1f} dB | Conf {out.estimate.confidence * 100:.0f}%" if snr_v is not None else " | Collecting..."),
+                            )
+                            if is_baseline:
+                                pct = float(np.clip(meas.clean_seconds / meas.target_clean_sec, 0.0, 1.0))
+                                prog_ph.progress(
+                                    pct,
+                                    text=f"Baseline before exercise: {meas.clean_seconds:.1f}s / {meas.target_clean_sec:.0f}s clean ({base_valid_count} pts)",
+                                )
+                                live_base_m = compute_exercise_recovery_metrics(
+                                    baseline_bpm=float(np.mean([s.bpm for s in base_samples])) if base_samples else st.session_state.fitness_before_bpm,
+                                    baseline_confidence=out.estimate.confidence,
+                                    samples=rec_samples,
+                                    baseline_samples=st.session_state.fitness_before_samples,
+                                )
+                                _render_interactive_recovery_chart(
+                                    curve_ph,
+                                    live_base_m,
+                                    rec_samples,
+                                    st.session_state.fitness_before_samples,
+                                    component_id="pulse_rec_live_chart",
+                                )
+
+                            elapsed_meas = max(0.0, float(pkt.timestamp) - float(first_pkt_ts))
+                            v_cnt = base_valid_count if is_baseline else len(rec_samples)
+                            r_cnt = (
+                                base_rejected_count
+                                if is_baseline
+                                else (
+                                    st.session_state.fitness_excl_low_conf
+                                    + st.session_state.fitness_excl_motion
+                                    + st.session_state.fitness_excl_other
+                                )
+                            )
+                            tech_snap = _build_tech_debug_snapshot(
+                                out,
+                                video_fps=real_fps,
+                                processing_fps=proc_fps,
+                                frames_collected=frames_collected,
+                                meas_duration_s=elapsed_meas,
+                                valid_count=v_cnt,
+                                rejected_count=r_cnt,
+                                latest_rej_reason=latest_rej_reason,
+                            )
+                            st.session_state.fitness_last_tech_debug = tech_snap
+                            _render_tech_debug_panel(tech_debug_ph, tech_snap)
 
                         if src.source_kind == "file":
                             time.sleep(min(0.04, 0.5 / (src.effective_fps or 25.0)))
             except Exception as exc:
-                st.error(f"Stream error: {exc}")
+                st.error(f"Camera / Stream disconnected or unreadable: {exc}. Check source settings and retry safely.")
             finally:
                 st.session_state.running = False
                 if (
@@ -689,6 +905,7 @@ def _render_exercise_recovery_tab(
                         baseline_confidence_level=st.session_state.fitness_before_confidence_level,
                         baseline_timestamp=st.session_state.fitness_before_timestamp,
                         samples=rec_samples,
+                        baseline_samples=st.session_state.fitness_before_samples,
                         excluded_low_confidence=st.session_state.fitness_excl_low_conf,
                         excluded_motion=st.session_state.fitness_excl_motion,
                         excluded_other=st.session_state.fitness_excl_other,
@@ -701,8 +918,12 @@ def _render_exercise_recovery_tab(
                         repo_root=eff_root,
                         metrics=fin_metrics,
                         samples=rec_samples,
+                        baseline_samples=st.session_state.fitness_before_samples,
                         cfg=cfg,
                         actual_duration_sec=fin_dur,
+                        session_id=st.session_state.get("fitness_active_session_id"),
+                        camera_source_type=st.session_state.get("fitness_camera_source_type", ""),
+                        exercise_completed_epoch=st.session_state.get("fitness_exercise_completed_epoch"),
                     )
                     st.session_state.fitness_saved_session_id = str(saved_fin["session_id"])
                     st.session_state.fitness_saved_sample_count = len(rec_samples)
@@ -716,13 +937,19 @@ def _render_exercise_recovery_tab(
             baseline_confidence_level=st.session_state.fitness_before_confidence_level,
             baseline_timestamp=st.session_state.fitness_before_timestamp,
             samples=st.session_state.fitness_recovery_samples,
+            baseline_samples=st.session_state.fitness_before_samples,
             excluded_low_confidence=st.session_state.fitness_excl_low_conf,
             excluded_motion=st.session_state.fitness_excl_motion,
             excluded_other=st.session_state.fitness_excl_other,
         )
-        fig = build_exercise_recovery_figure(idle_metrics, st.session_state.fitness_recovery_samples)
-        curve_ph.pyplot(fig, use_container_width=True)
-        plt.close(fig)
+        _render_interactive_recovery_chart(
+            curve_ph,
+            idle_metrics,
+            st.session_state.fitness_recovery_samples,
+            st.session_state.fitness_before_samples,
+            component_id="pulse_rec_idle_chart",
+        )
+        _render_tech_debug_panel(tech_debug_ph, st.session_state.get("fitness_last_tech_debug"))
 
     if st.session_state.get("fitness_baseline_fail_msg"):
         st.error(st.session_state.fitness_baseline_fail_msg)
@@ -733,6 +960,7 @@ def _render_exercise_recovery_tab(
         baseline_confidence_level=st.session_state.fitness_before_confidence_level,
         baseline_timestamp=st.session_state.fitness_before_timestamp,
         samples=st.session_state.fitness_recovery_samples,
+        baseline_samples=st.session_state.fitness_before_samples,
         excluded_low_confidence=st.session_state.fitness_excl_low_conf,
         excluded_motion=st.session_state.fitness_excl_motion,
         excluded_other=st.session_state.fitness_excl_other,
@@ -828,6 +1056,7 @@ def _render_exercise_recovery_tab(
         pdf_bytes = build_fitness_summary_pdf_bytes(
             metrics=metrics,
             samples=st.session_state.fitness_recovery_samples,
+            baseline_samples=st.session_state.fitness_before_samples,
             config=cfg,
             actual_duration_sec=actual_duration_sec,
             date_str=now_stamp,
@@ -835,6 +1064,7 @@ def _render_exercise_recovery_tab(
         csv_text = build_fitness_summary_csv_text(
             metrics=metrics,
             samples=st.session_state.fitness_recovery_samples,
+            baseline_samples=st.session_state.fitness_before_samples,
             config=cfg,
             actual_duration_sec=actual_duration_sec,
             date_str=now_stamp,
@@ -866,8 +1096,12 @@ def _render_exercise_recovery_tab(
                     repo_root=eff_root,
                     metrics=metrics,
                     samples=st.session_state.fitness_recovery_samples,
+                    baseline_samples=st.session_state.fitness_before_samples,
                     cfg=cfg,
                     actual_duration_sec=actual_duration_sec,
+                    session_id=st.session_state.get("fitness_active_session_id"),
+                    camera_source_type=st.session_state.get("fitness_camera_source_type", ""),
+                    exercise_completed_epoch=st.session_state.get("fitness_exercise_completed_epoch"),
                 )
                 st.session_state.fitness_saved_session_id = str(saved_btn["session_id"])
                 st.session_state.fitness_saved_sample_count = len(st.session_state.fitness_recovery_samples)
@@ -1295,23 +1529,28 @@ def _render_exercise_recovery_history_tab(repo_root: Path) -> None:
     )
     selected_rec = next((s for s in ordered_rev if str(s.get("session_id", "")) == chosen_id), ordered_rev[0])
     det_metrics, det_samples, det_cfg = metrics_and_samples_from_history_record(selected_rec)
+    det_base_samples = baseline_samples_from_history_record(selected_rec)
     det_actual_dur = selected_rec.get("actual_duration_sec")
 
-    d_left, d_right = st.columns([1.0, 1.2])
+    d_left, d_right = st.columns([1.0, 1.35])
     with d_left:
         conf_val = selected_rec.get("signal_confidence")
         conf_str = f"{float(conf_val) * 100:.0f}% ({selected_rec.get('signal_confidence_level') or 'Measured'})" if conf_val is not None else "N/A"
+        src_str = str(selected_rec.get("camera_source_type") or "Camera / Recorded")
+        latest_str = format_opt_bpm(selected_rec.get("latest_bpm")) if selected_rec.get("latest_bpm") is not None else format_opt_bpm(det_metrics.latest_after_bpm)
         st.markdown(
             f"""
 - **Session ID:** `{selected_rec.get('session_id', '')}`
 - **Date & Time:** `{selected_rec.get('date_time', '')}`
+- **Camera Source:** {src_str}
 - **Exercise Category:** {selected_rec.get('exercise_category', '')}
 - **Exercise Name:** {selected_rec.get('exercise_name', '')}
 - **Planned Duration:** {selected_rec.get('planned_duration_min', '')} min
 - **Actual Duration:** {selected_rec.get('actual_duration_display', 'Not timed')}
 - **Perceived Intensity:** {selected_rec.get('perceived_intensity', '')}
-- **Baseline BPM:** {format_opt_bpm(selected_rec.get('baseline_bpm'))}
+- **Baseline BPM:** {format_opt_bpm(selected_rec.get('baseline_bpm'))} ({len(det_base_samples)} pts)
 - **Observed Peak BPM:** {format_opt_bpm(selected_rec.get('peak_bpm'))}
+- **Latest Recovery BPM:** {latest_str}
 - **One-Minute BPM:** {format_opt_bpm(selected_rec.get('one_minute_bpm'))}
 - **One-Minute HRR:** {format_opt_bpm(selected_rec.get('one_minute_hrr'))}
 - **Signal Confidence:** {conf_str}
@@ -1319,9 +1558,14 @@ def _render_exercise_recovery_history_tab(repo_root: Path) -> None:
             """
         )
     with d_right:
-        det_fig = build_exercise_recovery_figure(det_metrics, det_samples)
-        st.pyplot(det_fig, use_container_width=True)
-        plt.close(det_fig)
+        det_html = build_interactive_recovery_chart_html(
+            det_metrics,
+            det_samples,
+            baseline_samples=det_base_samples,
+            chart_title=f"Session {selected_rec.get('session_id', '')} — {selected_rec.get('exercise_name', '')}",
+            component_id=f"hist_{selected_rec.get('session_id', 'det')}",
+        )
+        components.html(det_html, height=485)
         d_title, d_bullets = build_recovery_interpretation(det_metrics, det_cfg, actual_duration_sec=det_actual_dur)
         st.caption(f"**{d_title}** — " + " ".join(b.replace("**", "") for b in d_bullets[:2]))
 
@@ -1331,6 +1575,7 @@ def _render_exercise_recovery_history_tab(repo_root: Path) -> None:
             data=build_fitness_summary_pdf_bytes(
                 metrics=det_metrics,
                 samples=det_samples,
+                baseline_samples=det_base_samples,
                 config=det_cfg,
                 actual_duration_sec=det_actual_dur,
                 date_str=str(selected_rec.get("date_time", "")),
@@ -1344,6 +1589,7 @@ def _render_exercise_recovery_history_tab(repo_root: Path) -> None:
             data=build_fitness_summary_csv_text(
                 metrics=det_metrics,
                 samples=det_samples,
+                baseline_samples=det_base_samples,
                 config=det_cfg,
                 actual_duration_sec=det_actual_dur,
                 date_str=str(selected_rec.get("date_time", "")),

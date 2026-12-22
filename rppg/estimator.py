@@ -58,6 +58,11 @@ class BPMEstimate:
     last_good_age_s: Optional[float] = None
     ibi_bpm: Optional[float] = None
     ibi_disagreement: bool = False
+    actual_fps: float = 0.0
+    frames_collected: int = 0
+    window_duration_s: float = 0.0
+    peak_freq_hz: Optional[float] = None
+    roi_statuses: Dict[str, str] = field(default_factory=dict)
 
 
 def snr_db_to_confidence(snr_db: float) -> float:
@@ -145,32 +150,42 @@ def _select_harmonic_peak_hz(
         if not cand_indices:
             cand_indices = [int(inner_idx[int(np.argmax(inner_psd))])]
 
-    # Step 1: Reject any candidate f that is just 1/2 of a stronger peak at 2*f.
+    # Step 1: Reject any candidate f that is a 1/2 subharmonic of a real cardiac peak at 2*f.
+    # Crucially, for elevated heart rates >105 BPM (f > 1.75 Hz), 2*f > 3.5 Hz lies outside
+    # the bandpass, so a genuine 120 BPM peak has no 2nd harmonic while its ~60 BPM
+    # subharmonic leakage would otherwise borrow 2*f energy unless rejected here.
     filtered_indices: List[int] = []
     for idx in cand_indices:
         f = float(band_freqs[idx])
         p_f = float(band_psd[idx])
         dbl_f = 2.0 * f
         if dbl_f <= inner_high:
-            dbl_mask = np.abs(band_freqs - dbl_f) <= 0.12
-            if np.any(dbl_mask) and float(np.max(band_psd[dbl_mask])) > 1.20 * p_f:
-                continue
+            dbl_mask = np.abs(band_freqs - dbl_f) <= 0.14
+            if np.any(dbl_mask):
+                dbl_peak = float(np.max(band_psd[dbl_mask]))
+                dbl_out_of_harm_band = (2.0 * dbl_f) > nyquist_lim
+                if dbl_peak > 1.15 * p_f or (dbl_out_of_harm_band and dbl_peak >= 0.72 * p_f):
+                    continue
         filtered_indices.append(idx)
 
     if not filtered_indices:
         filtered_indices = cand_indices
 
-    # Step 2: Score surviving peaks by fundamental energy plus second-harmonic confirmation.
+    # Step 2: Score surviving peaks by fundamental energy plus second-harmonic confirmation
+    # ONLY when candidate f clearly dominates 2*f (prevents subharmonics from stealing 2*f power).
     best_f = float(band_freqs[filtered_indices[0]])
     best_score = -1.0
     for idx in filtered_indices:
         f = float(band_freqs[idx])
+        p_f = float(band_psd[idx])
         fund_mask = np.abs(band_freqs - f) <= harmonic_bw_hz
         fund_pow = float(np.sum(band_psd[fund_mask]))
         harm_pow = 0.0
         if 2.0 * f <= nyquist_lim:
             harm_mask = np.abs(band_freqs - 2.0 * f) <= harmonic_bw_hz
-            harm_pow = float(np.sum(band_psd[harm_mask]))
+            dbl_peak = float(np.max(band_psd[harm_mask])) if np.any(harm_mask) else 0.0
+            if p_f > 1.35 * dbl_peak:
+                harm_pow = float(np.sum(band_psd[harm_mask]))
         score = fund_pow + 0.5 * harm_pow
         if score > best_score:
             best_score = score
@@ -344,6 +359,7 @@ class HeartRateEstimator:
         enable_quality_gating: bool = True,
         motion_high_threshold: Optional[float] = None,
         motion_low_threshold: Optional[float] = None,
+        use_quality_weighted_roi: bool = False,
     ) -> None:
         if min_window_sec < 4.0:
             raise ValueError(f"min_window_sec should be >= 4.0 s, got {min_window_sec}")
@@ -373,6 +389,7 @@ class HeartRateEstimator:
         self.min_good_confidence = float(min_good_confidence)
         self.use_background_subtraction = bool(use_background_subtraction)
         self.enable_quality_gating = bool(enable_quality_gating)
+        self.use_quality_weighted_roi = bool(use_quality_weighted_roi)
 
         self.buffer = SignalTraceBuffer(
             window_sec=max(45.0, self.dim_window_sec * 2.0),
@@ -510,7 +527,7 @@ class HeartRateEstimator:
             min_duration_sec=self.min_window_sec,
             active_window_sec=active_window,
             subtract_background=self.use_background_subtraction,
-            include_combined_roi=is_dim,
+            include_combined_roi=bool(is_dim or self.use_quality_weighted_roi),
         )
         if not traces:
             status = "no_face" if self.buffer.face_presence_ratio < 0.25 else "insufficient_signal"
@@ -589,6 +606,11 @@ class HeartRateEstimator:
             self._last_good_ts = float(timestamp_s)
         lg_bpm, lg_age = self._last_good_fields(timestamp_s)
 
+        roi_statuses = {
+            name: f"{tr.roi_quality_score * 100:.0f}% ({tr.raw_frame_count}f)"
+            for name, tr in traces.items()
+        }
+        chosen_tr = traces.get(best.roi) or next(iter(traces.values()))
         return BPMEstimate(
             bpm=smoothed_bpm,
             confidence=confidence,
@@ -607,6 +629,11 @@ class HeartRateEstimator:
             last_good_age_s=lg_age,
             ibi_bpm=ibi_bpm,
             ibi_disagreement=ibi_disagree,
+            actual_fps=float(getattr(chosen_tr, "actual_input_fps", 0.0)),
+            frames_collected=int(chosen_tr.raw_frame_count),
+            window_duration_s=float(chosen_tr.duration_s),
+            peak_freq_hz=float(best.peak_hz),
+            roi_statuses=roi_statuses,
         )
 
     def update(
@@ -742,6 +769,11 @@ class HeartRateEstimator:
             last_good_age_s=lg_age,
             ibi_bpm=self._last_estimate.ibi_bpm,
             ibi_disagreement=self._last_estimate.ibi_disagreement,
+            actual_fps=self._last_estimate.actual_fps,
+            frames_collected=self._last_estimate.frames_collected,
+            window_duration_s=self._last_estimate.window_duration_s,
+            peak_freq_hz=self._last_estimate.peak_freq_hz,
+            roi_statuses=self._last_estimate.roi_statuses,
         )
 
 
@@ -776,6 +808,10 @@ class RPPGPipeline:
         motion_low_threshold: Optional[float] = None,
         max_jump_bpm_per_sec: float = 8.0,
         landmark_detect_width: Optional[int] = 480,
+        low_hz: float = DEFAULT_LOW_HZ,
+        high_hz: float = DEFAULT_HIGH_HZ,
+        use_quality_weighted_roi: bool = True,
+        min_good_confidence: float = 0.35,
     ) -> None:
         self.roi_extractor = FaceROIExtractor(landmark_detect_width=landmark_detect_width)
         self.estimator = HeartRateEstimator(
@@ -784,9 +820,13 @@ class RPPGPipeline:
             min_window_sec=min_window_sec,
             update_interval_sec=update_interval_sec,
             target_fps=target_fps,
+            low_hz=low_hz,
+            high_hz=high_hz,
             motion_high_threshold=motion_high_threshold,
             motion_low_threshold=motion_low_threshold,
             max_jump_bpm_per_sec=max_jump_bpm_per_sec,
+            min_good_confidence=min_good_confidence,
+            use_quality_weighted_roi=use_quality_weighted_roi,
         )
         self.guidance = GuidanceStateMachine(
             min_window_sec=min_window_sec,
@@ -843,7 +883,7 @@ class RPPGPipeline:
             min_duration_sec=3.0,
             active_window_sec=self.estimator.window_sec,
             subtract_background=self.estimator.use_background_subtraction,
-            include_combined_roi=self._dim_active,
+            include_combined_roi=bool(self._dim_active or self.estimator.use_quality_weighted_roi),
         )
         if not traces:
             self._cached_pulse = (None, None, None, None)

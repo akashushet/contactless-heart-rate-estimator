@@ -1,5 +1,0 @@
-timestamp,mode,status,final_bpm,bpm_min,bpm_max,confidence_level,breathing_bpm,hrv_rmssd_ms_experimental,mean_snr_db,clean_seconds,method_used,session_id,appointment_id,patient_id,signal_quality_pct,elapsed_seconds
-2026-12-09 23:09:51,Live Estimator,completed,56.7,56.2,57.6,Medium,8.1,199.0,3.61,21.6,GREEN,,,,,
-2026-12-09 23:11:34,Live Estimator,completed,64.6,49.7,69.4,Low,14.5,362.7,1.63,30.0,GREEN,,,,,
-2026-12-09 23:45:10,Live Estimator,completed,59.3,51.0,74.7,Low,9.9,414.8,2.44,30.0,POS,,,,,
-2026-12-10 01:42:50,Live Estimator,completed,54.1,49.2,65.0,Low,9.0,478.3,2.30,30.0,GREEN,,,,,40.4

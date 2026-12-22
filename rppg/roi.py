@@ -88,6 +88,8 @@ class ROIMeasurement:
     total_pixels: int
     mean_luma: float
     polygon: np.ndarray  # shape (N, 2), int32 image coordinates
+    quality_score: float = 1.0
+    quality_status: str = "good"
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,8 @@ class FrameROIResult:
     num_faces_detected: int = 0
     tracking_reset: bool = False
     face_width_px: float = 0.0
+    tracking_stability: float = 1.0
+    detection_backend: str = "mediapipe"
 
 
 def ensure_face_landmarker_model(model_path: Path = DEFAULT_MODEL_PATH) -> Path:
@@ -331,12 +335,61 @@ def _brightness_adaptive_skin_mask(roi_bgr: np.ndarray, poly_mask: np.ndarray) -
     return valid_mask
 
 
+def score_roi_quality(
+    *,
+    crop_bgr: np.ndarray,
+    poly_mask: np.ndarray,
+    valid_mask: np.ndarray,
+    valid_pixels: int,
+    total_pixels: int,
+    mean_luma: float,
+) -> Tuple[float, str]:
+    """Score one facial ROI in [0, 1] by coverage, hair/shadow occlusion, and specular glare."""
+    if total_pixels <= 0 or valid_pixels <= 0:
+        return 0.0, "empty_or_occluded"
+
+    coverage = float(valid_pixels) / float(max(total_pixels, 1))
+    inside_poly = poly_mask > 0
+    poly_cnt = int(np.count_nonzero(inside_poly))
+    glare_ratio = 0.0
+    if poly_cnt > 0 and crop_bgr.size > 0:
+        px = crop_bgr[inside_poly]
+        sat = np.max(px, axis=1) >= 245
+        glare_ratio = float(np.count_nonzero(sat)) / float(poly_cnt)
+
+    # Pixel count & coverage score
+    px_score = float(np.clip(valid_pixels / 140.0, 0.0, 1.0))
+    cov_score = float(np.clip(coverage / 0.65, 0.0, 1.0))
+
+    # Luma score penalizing deep shadows/hair (<28) and clipped bright highlights (>232)
+    if mean_luma < 28.0:
+        luma_score = float(np.clip(mean_luma / 28.0, 0.0, 1.0)) * 0.5
+    elif mean_luma > 232.0:
+        luma_score = float(np.clip((255.0 - mean_luma) / 23.0, 0.0, 1.0)) * 0.5
+    else:
+        luma_score = 1.0
+
+    score = float(np.clip((0.40 * px_score + 0.35 * cov_score + 0.25 * luma_score) * (1.0 - 0.6 * glare_ratio), 0.0, 1.0))
+
+    if valid_pixels < 15:
+        return score, "low_pixels"
+    if glare_ratio > 0.28 or mean_luma > 235.0:
+        return score, "specular_glare"
+    if mean_luma < 28.0 or coverage < 0.25:
+        return score, "hair_or_shadow"
+    if score >= 0.60:
+        return score, "good"
+    if score >= 0.30:
+        return score, "fair"
+    return score, "poor"
+
+
 def extract_roi_measurements(
     frame_bgr: np.ndarray,
     landmarks_px: np.ndarray,
     expand_for_dim_light: bool = False,
 ) -> Dict[str, ROIMeasurement]:
-    """Compute skin-masked mean RGB and valid pixel count for the 3 facial ROIs."""
+    """Compute skin-masked mean RGB, valid pixel count, and quality score for the 3 facial ROIs."""
     height, width = frame_bgr.shape[:2]
     polygons = build_roi_polygons(landmarks_px, expand_for_dim_light=expand_for_dim_light)
 
@@ -364,6 +417,8 @@ def extract_roi_measurements(
                 total_pixels=0,
                 mean_luma=0.0,
                 polygon=poly,
+                quality_score=0.0,
+                quality_status="out_of_frame",
             )
             continue
 
@@ -387,12 +442,22 @@ def extract_roi_measurements(
                 total_pixels=total_pixels,
                 mean_luma=0.0,
                 polygon=poly,
+                quality_score=0.0,
+                quality_status="empty_or_occluded",
             )
             continue
 
         valid_bgr = crop_bgr[valid_mask].astype(np.float64)
         mean_b, mean_g, mean_r = valid_bgr.mean(axis=0)
         mean_luma = float(0.299 * mean_r + 0.587 * mean_g + 0.114 * mean_b)
+        q_score, q_status = score_roi_quality(
+            crop_bgr=crop_bgr,
+            poly_mask=poly_mask,
+            valid_mask=valid_mask,
+            valid_pixels=valid_pixels,
+            total_pixels=total_pixels,
+            mean_luma=mean_luma,
+        )
 
         measurements[name] = ROIMeasurement(
             name=name,
@@ -401,6 +466,8 @@ def extract_roi_measurements(
             total_pixels=total_pixels,
             mean_luma=mean_luma,
             polygon=poly,
+            quality_score=q_score,
+            quality_status=q_status,
         )
 
     return measurements
@@ -428,6 +495,111 @@ class _SharedFaceLandmarker:
 
 _LANDMARKER_CACHE: Dict[Tuple[str, float, float], _SharedFaceLandmarker] = {}
 _LANDMARKER_CACHE_LOCK = threading.Lock()
+_HAAR_LOCK = threading.Lock()
+_HAAR_CASCADE: Optional[cv2.CascadeClassifier] = None
+
+
+def _get_haar_cascade() -> Optional[cv2.CascadeClassifier]:
+    """Lazily load OpenCV frontal-face Haar cascade as fallback when MediaPipe misses."""
+    global _HAAR_CASCADE
+    with _HAAR_LOCK:
+        if _HAAR_CASCADE is None:
+            cascade_path = Path(getattr(cv2.data, "haarcascades", "")) / "haarcascade_frontalface_default.xml"
+            if cascade_path.exists():
+                cls = cv2.CascadeClassifier(str(cascade_path))
+                if not cls.empty():
+                    _HAAR_CASCADE = cls
+        return _HAAR_CASCADE
+
+
+def _pseudo_landmarks_from_face_box(x: int, y: int, w: int, h: int) -> np.ndarray:
+    """Construct proportional 468-point facial pseudo-landmarks from an OpenCV face box."""
+    pts = np.full((468, 2), [x + 0.5 * w, y + 0.5 * h], dtype=np.float32)
+
+    def _p(rx: float, ry: float) -> Tuple[float, float]:
+        return (x + rx * w, y + ry * h)
+
+    anchors = {
+        234: _p(0.10, 0.50), 454: _p(0.90, 0.50), 33: _p(0.28, 0.38), 263: _p(0.72, 0.38),
+        1: _p(0.50, 0.56), 6: _p(0.50, 0.36), 197: _p(0.50, 0.45), 151: _p(0.50, 0.19),
+        108: _p(0.36, 0.19), 337: _p(0.64, 0.19), 50: _p(0.28, 0.58), 280: _p(0.72, 0.58),
+        152: _p(0.50, 0.94), 61: _p(0.37, 0.77), 291: _p(0.63, 0.77),
+    }
+    for idx, xy in anchors.items():
+        pts[idx] = xy
+
+    fh_coords = {
+        104: _p(0.30, 0.23), 69: _p(0.38, 0.22), 108: _p(0.44, 0.21), 151: _p(0.50, 0.20),
+        337: _p(0.56, 0.21), 299: _p(0.62, 0.22), 333: _p(0.70, 0.23),
+        297: _p(0.68, 0.08), 338: _p(0.58, 0.06), 10: _p(0.50, 0.05), 109: _p(0.42, 0.06), 67: _p(0.32, 0.08),
+    }
+    rc_coords = {
+        117: _p(0.21, 0.49), 118: _p(0.30, 0.49), 101: _p(0.38, 0.52),
+        205: _p(0.37, 0.65), 187: _p(0.28, 0.66), 123: _p(0.20, 0.62),
+    }
+    lc_coords = {
+        346: _p(0.79, 0.49), 347: _p(0.70, 0.49), 330: _p(0.62, 0.52),
+        425: _p(0.63, 0.65), 411: _p(0.72, 0.66), 352: _p(0.80, 0.62),
+    }
+    for idx, xy in {**fh_coords, **rc_coords, **lc_coords}.items():
+        pts[idx] = xy
+
+    for ex_idx, center, rad in (
+        (EXCLUSION_POLYGONS[0], _p(0.34, 0.38), (0.06 * w, 0.04 * h)),
+        (EXCLUSION_POLYGONS[1], _p(0.66, 0.38), (0.06 * w, 0.04 * h)),
+        (EXCLUSION_POLYGONS[2], _p(0.34, 0.31), (0.07 * w, 0.02 * h)),
+        (EXCLUSION_POLYGONS[3], _p(0.66, 0.31), (0.07 * w, 0.02 * h)),
+        (EXCLUSION_POLYGONS[4], _p(0.50, 0.77), (0.12 * w, 0.05 * h)),
+        (EXCLUSION_POLYGONS[5], _p(0.50, 0.50), (0.06 * w, 0.11 * h)),
+    ):
+        for k, idx in enumerate(ex_idx):
+            ang = 2.0 * math.pi * k / max(len(ex_idx), 1)
+            pts[idx] = (center[0] + rad[0] * math.cos(ang), center[1] + rad[1] * math.sin(ang))
+    return pts
+
+
+def _detect_opencv_fallback_landmarks(
+    frame_bgr: np.ndarray,
+    *,
+    min_box_px: int = 56,
+) -> Tuple[Optional[np.ndarray], int]:
+    """OpenCV Haar fallback for challenging lighting/frames when MediaPipe returns no landmarks."""
+    cascade = _get_haar_cascade()
+    if cascade is None or frame_bgr is None or frame_bgr.size == 0:
+        return None, 0
+
+    h, w = frame_bgr.shape[:2]
+    gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+    if float(np.std(gray)) < 8.0:
+        return None, 0
+
+    scale = 1.0
+    det_gray = gray
+    if w > 480:
+        scale = 480.0 / float(w)
+        det_gray = cv2.resize(gray, (480, max(1, int(round(h * scale)))), interpolation=cv2.INTER_AREA)
+
+    boxes = cascade.detectMultiScale(
+        det_gray,
+        scaleFactor=1.15,
+        minNeighbors=6,
+        minSize=(max(32, int(round(min_box_px * scale))), max(32, int(round(min_box_px * scale)))),
+    )
+    if len(boxes) == 0:
+        return None, 0
+
+    faces: List[np.ndarray] = []
+    for bx, by, bw, bh in boxes:
+        inv = 1.0 / scale
+        rx, ry, rw, rh = int(round(bx * inv)), int(round(by * inv)), int(round(bw * inv)), int(round(bh * inv))
+        roi_g = gray[max(0, ry):min(h, ry + rh), max(0, rx):min(w, rx + rw)]
+        if roi_g.size == 0 or float(np.std(roi_g)) < 8.0:
+            continue
+        faces.append(_pseudo_landmarks_from_face_box(rx, ry, rw, rh))
+
+    if not faces:
+        return None, 0
+    return select_primary_face(faces, (h, w)), len(faces)
 
 
 class FaceROIExtractor:
@@ -521,32 +693,39 @@ class FaceROIExtractor:
         self,
         frame_bgr: np.ndarray,
         timestamp_s: Optional[float],
-    ) -> Tuple[Optional[np.ndarray], int]:
-        """Run MediaPipe Face Mesh on a downscaled frame and map back to full-res coords."""
+    ) -> Tuple[Optional[np.ndarray], int, str]:
+        """Run MediaPipe Face Mesh (with OpenCV Haar fallback) and map back to full-res coords."""
         height, width = frame_bgr.shape[:2]
         frame_rgb = self._prepare_detect_rgb(frame_bgr)
 
         if self._backend == "solutions":
             res = self._solutions_mesh.process(frame_rgb)
-            if not res.multi_face_landmarks:
-                return None, 0
-            faces = [
-                np.array([[lm.x * width, lm.y * height] for lm in f.landmark], dtype=np.float32)
-                for f in res.multi_face_landmarks
-            ]
-            return select_primary_face(faces, (height, width)), len(faces)
+            if res.multi_face_landmarks:
+                faces = [
+                    np.array([[lm.x * width, lm.y * height] for lm in f.landmark], dtype=np.float32)
+                    for f in res.multi_face_landmarks
+                ]
+                return select_primary_face(faces, (height, width)), len(faces), "mediapipe"
+            fb_lms, fb_cnt = _detect_opencv_fallback_landmarks(frame_bgr)
+            if fb_lms is not None:
+                return fb_lms, fb_cnt, "opencv_haar_fallback"
+            return None, 0, "none"
 
         if self._shared_landmarker is None:
             raise RuntimeError("FaceROIExtractor has been closed.")
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(frame_rgb))
         res = self._shared_landmarker.detect(mp_image, timestamp_s)
-        if not res.face_landmarks:
-            return None, 0
-        faces = [
-            np.array([[lm.x * width, lm.y * height] for lm in f], dtype=np.float32)
-            for f in res.face_landmarks
-        ]
-        return select_primary_face(faces, (height, width)), len(faces)
+        if res.face_landmarks:
+            faces = [
+                np.array([[lm.x * width, lm.y * height] for lm in f], dtype=np.float32)
+                for f in res.face_landmarks
+            ]
+            return select_primary_face(faces, (height, width)), len(faces), "mediapipe"
+
+        fb_lms, fb_cnt = _detect_opencv_fallback_landmarks(frame_bgr)
+        if fb_lms is not None:
+            return fb_lms, fb_cnt, "opencv_haar_fallback"
+        return None, 0, "none"
 
     def process_frame(
         self,
@@ -558,7 +737,7 @@ class FaceROIExtractor:
         if frame_bgr is None or frame_bgr.size == 0:
             raise ValueError("Input frame is empty.")
 
-        landmarks_px, num_faces = self._detect_landmarks(frame_bgr, timestamp_s=timestamp_s)
+        landmarks_px, num_faces, det_backend = self._detect_landmarks(frame_bgr, timestamp_s=timestamp_s)
         if landmarks_px is None:
             self._prev_landmarks_px = None
             return FrameROIResult(
@@ -571,6 +750,8 @@ class FaceROIExtractor:
                 landmarks_px=None,
                 num_faces_detected=0,
                 tracking_reset=False,
+                tracking_stability=0.0,
+                detection_backend="none",
             )
 
         return self.process_landmarks(
@@ -578,6 +759,7 @@ class FaceROIExtractor:
             landmarks_px,
             expand_for_dim_light=expand_for_dim_light,
             num_faces_detected=num_faces,
+            detection_backend=det_backend,
         )
 
     def process_landmarks(
@@ -586,6 +768,7 @@ class FaceROIExtractor:
         landmarks_px: np.ndarray,
         expand_for_dim_light: bool = False,
         num_faces_detected: int = 1,
+        detection_backend: str = "mediapipe",
     ) -> FrameROIResult:
         """Compute ROI stats, motion, and head pose from precomputed pixel landmarks."""
         height, width = frame_bgr.shape[:2]
@@ -610,11 +793,18 @@ class FaceROIExtractor:
             norm_move, move_valid = compute_normalized_movement(
                 self._prev_landmarks_px, landmarks_px, face_width_px
             )
+
+        # Lightly stabilize ROI placement against sub-pixel landmark jitter without altering raw motion metrics
+        roi_landmarks = landmarks_px
+        if not tracking_reset and self._prev_landmarks_px is not None and norm_move < 0.025:
+            roi_landmarks = (0.75 * landmarks_px + 0.25 * self._prev_landmarks_px).astype(np.float32)
+
         self._prev_landmarks_px = landmarks_px.copy()
+        stability = 1.0 if tracking_reset or not move_valid else float(np.clip(1.0 - norm_move / 0.06, 0.0, 1.0))
 
         head_pose = estimate_head_pose(landmarks_px, (height, width))
         rois = extract_roi_measurements(
-            frame_bgr, landmarks_px, expand_for_dim_light=expand_for_dim_light
+            frame_bgr, roi_landmarks, expand_for_dim_light=expand_for_dim_light
         )
 
         return FrameROIResult(
@@ -628,4 +818,6 @@ class FaceROIExtractor:
             num_faces_detected=int(num_faces_detected),
             tracking_reset=tracking_reset,
             face_width_px=face_width_px,
+            tracking_stability=stability,
+            detection_backend=str(detection_backend),
         )

@@ -580,7 +580,10 @@ def _render_debug_panel(
     )
     valid_px_total = sum(r.valid_pixels for r in roi_res.rois.values()) if roi_res.rois else 0
     roi_px_str = (
-        ", ".join(f"{k[0].upper()}:{v.valid_pixels}" for k, v in roi_res.rois.items())
+        ", ".join(
+            f"{k[0].upper()}:{v.valid_pixels}px({getattr(v, 'quality_status', 'ok')})"
+            for k, v in roi_res.rois.items()
+        )
         if roi_res.rois
         else "none"
     )
@@ -599,6 +602,8 @@ def _render_debug_panel(
     rot_step = float(debug_stats.get("last_rotation_step_deg", 0.0) or 0.0)
     snr_str = f"{est.snr_db:.2f} dB" if est.snr_db is not None else "N/A"
     fps_str = f"{fps:.1f}" if fps is not None and fps > 0 else "N/A"
+    peak_hz_v = getattr(est, "peak_freq_hz", None)
+    hz_str = f"{peak_hz_v:.3f} Hz" if peak_hz_v is not None else "N/A"
     pcts = debug_stats.get("reason_pcts", {})
     breakdown = ", ".join(f"{k}={v:.0f}%" for k, v in pcts.items()) if isinstance(pcts, dict) else ""
 
@@ -615,14 +620,14 @@ def _render_debug_panel(
             margin-top: 8px;
         ">
             <b>DEBUG PANEL</b> (live)<br/>
-            FPS: <b>{fps_str}</b> | Faces detected: <b>{faces_detected}</b> | Valid pixels: <b>{valid_px_total}</b> ({roi_px_str})<br/>
-            Motion raw: <b>{roi_res.normalized_movement:.4f}</b> ({move_rate:.3f}/s) |
+            FPS: <b>{fps_str}</b> | Faces detected: <b>{faces_detected}</b> ({getattr(roi_res, 'detection_backend', 'mediapipe')}) | Valid pixels: <b>{valid_px_total}</b> ({roi_px_str})<br/>
+            Motion raw: <b>{roi_res.normalized_movement:.4f}</b> ({move_rate:.3f}/s, {getattr(q, 'motion_level', q.motion_state)}) |
             0.5s avg: <b>{sm_move:.4f}</b> | 1s med: <b>{med_move:.4f}</b> |
             Hysteresis: <b>{'UNSTABLE' if hyst_on else 'stable'}</b> (low={low_thr:.3f}, high={high_thr:.3f})<br/>
             Head pose: <b>{pose_str}</b> (limits ±{debug_stats.get('max_abs_yaw_deg'):.0f}/±{debug_stats.get('max_abs_pitch_deg'):.0f}/±{debug_stats.get('max_abs_roll_deg'):.0f}°) |
             Rot step: <b>{rot_step:.2f}°</b> (thr={debug_stats.get('max_rotation_step_deg'):.1f}°)<br/>
-            SNR: <b>{snr_str}</b> | Unstable frames: <b>{q.unstable_pct:.1f}%</b> (gate={debug_stats.get('max_unstable_pct'):.0f}%) |
-            Trigger: <b>{q.frame_instability_reason}</b><br/>
+            SNR: <b>{snr_str}</b> | Peak: <b>{hz_str}</b> | Algo: <b>{est.method or '--'}/{est.roi or '--'}</b> |
+            Unstable frames: <b>{q.unstable_pct:.1f}%</b> (gate={debug_stats.get('max_unstable_pct'):.0f}%) | Trigger: <b>{q.frame_instability_reason}</b><br/>
             Window breakdown ({debug_stats.get('window_frames', 0)} frames): {breakdown}
         </div>
         """,
