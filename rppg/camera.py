@@ -21,6 +21,7 @@ MIN_VALID_FPS = 5.0
 MAX_VALID_FPS = 240.0
 
 _STREAM_PREFIXES = ("http://", "https://", "rtsp://", "rtsps://", "rtmp://", "udp://")
+BROWSER_WEBCAM_SOURCE = "__browser_webrtc__"
 
 
 SourceType = Union[int, str, Path]
@@ -83,6 +84,8 @@ def parse_source(source: SourceType) -> Tuple[Union[int, str], str]:
         stripped = source.strip()
         if not stripped:
             raise ValueError("Source string cannot be empty.")
+        if stripped == BROWSER_WEBCAM_SOURCE:
+            return BROWSER_WEBCAM_SOURCE, "browser"
         if stripped.isdigit():
             return int(stripped), "camera"
         if is_stream_url(stripped):
@@ -596,3 +599,23 @@ class VideoSource:
                 break
             yield packet
             count += 1
+
+
+def open_video_source(
+    source: SourceType,
+    *,
+    threaded: bool = False,
+    lock_camera_controls: bool = True,
+    webrtc_processor: Optional[object] = None,
+):
+    """Open either `BrowserCameraSource` (for WebRTC) or `VideoSource` (local/stream/file)."""
+    norm, kind = parse_source(source)
+    if kind == "browser":
+        from rppg.webrtc_camera import BrowserCameraSource
+
+        return BrowserCameraSource(webrtc_processor)  # type: ignore[arg-type]
+    return VideoSource(
+        norm,
+        lock_camera_controls=lock_camera_controls,
+        threaded=threaded,
+    )

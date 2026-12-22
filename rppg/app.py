@@ -24,12 +24,15 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from rppg.camera import (
+    BROWSER_WEBCAM_SOURCE,
     CameraProbeResult,
     VideoSource,
     estimate_fps_from_timestamps,
     list_available_cameras,
+    open_video_source,
     parse_source,
 )
+from rppg.webrtc_camera import is_browser_camera_ready, render_browser_camera_panel
 from rppg.estimator import (
     MeasurementResult,
     MeasurementSession,
@@ -788,12 +791,20 @@ def _build_source_selector() -> Tuple[Optional[object], Optional[Path]]:
     st.header("Video Source")
     source_mode = st.radio(
         "Select input type",
-        ("Webcam (Index)", "IP Stream URL", "Upload Video File"),
+        (
+            "Browser Camera (WebRTC)",
+            "Local Webcam (OpenCV Index)",
+            "IP Stream URL",
+            "Upload Video File",
+        ),
     )
     selected_source: Optional[object] = None
     temp_upload_path: Optional[Path] = None
 
-    if source_mode == "Webcam (Index)":
+    if source_mode == "Browser Camera (WebRTC)":
+        st.caption("Uses your laptop or phone browser camera over WebRTC (works on Streamlit Community Cloud & local browsers).")
+        selected_source = BROWSER_WEBCAM_SOURCE
+    elif source_mode == "Local Webcam (OpenCV Index)":
         if st.button("Scan Cameras (0, 1, 2)"):
             st.session_state.probed_cameras = list_available_cameras((0, 1, 2))
         probed: List[CameraProbeResult] = st.session_state.probed_cameras
@@ -872,9 +883,23 @@ def _run_capture_and_session(
 
     last_ui_ts: Optional[float] = None
     loop_perf_times: Deque[float] = deque(maxlen=60)
-    use_threaded = parse_source(selected_source)[1] in ("camera", "stream")
+    src_kind = parse_source(selected_source)[1]
+    use_threaded = src_kind in ("camera", "stream")
+    live_stream_timing = src_kind in ("camera", "stream", "browser")
+    if src_kind == "browser":
+        ok_br, msg_br = is_browser_camera_ready(st.session_state)
+        if not ok_br:
+            st.warning(msg_br)
+            st.session_state.running = False
+            st.session_state.measurement_requested = False
+            st.session_state.record_requested = False
+            return
     try:
-        with VideoSource(selected_source, threaded=use_threaded) as src, RPPGPipeline(
+        with open_video_source(
+            selected_source,
+            threaded=use_threaded,
+            webrtc_processor=st.session_state.get("browser_webrtc_processor"),
+        ) as src, RPPGPipeline(
             pulse_refresh_sec=1.0,
             motion_high_threshold=motion_high_thr,
             motion_low_threshold=motion_low_thr,
@@ -888,7 +913,7 @@ def _run_capture_and_session(
                 loop_perf_times.append(time.perf_counter())
                 real_fps = (
                     estimate_fps_from_timestamps(list(loop_perf_times))
-                    if (use_threaded and len(loop_perf_times) >= 5)
+                    if (live_stream_timing and len(loop_perf_times) >= 5)
                     else src.effective_fps
                 )
                 if real_fps is None:
@@ -944,7 +969,7 @@ def _run_capture_and_session(
                     last_ui_ts = pkt.timestamp
                     st.session_state.last_live_display = _render_bpm_card(bpm_placeholder, out)
                     if real_fps is not None and real_fps > 0:
-                        cap_fps = src.capture_fps if use_threaded else None
+                        cap_fps = src.capture_fps if live_stream_timing else None
                         fps_note = (
                             f"Real FPS: **{real_fps:.1f} fps** (camera capture: {cap_fps:.1f} fps)"
                             if (cap_fps is not None and cap_fps > 0)
@@ -1350,6 +1375,14 @@ def main() -> None:
     if page == "Home":
         render_home_page()
         return
+
+    # Mount the single persistent browser WebRTC camera widget on interactive camera pages
+    if (
+        selected_source is not None
+        and parse_source(selected_source)[1] == "browser"
+        and page in ("Live Estimator", "Telemedicine", "Fitness / Wellness", "Validation")
+    ):
+        render_browser_camera_panel(key="pulse_browser_webrtc", expanded=True)
 
     if page == "Telemedicine":
         render_telemedicine_page(

@@ -18,7 +18,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
 
-from rppg.camera import VideoSource, estimate_fps_from_timestamps, parse_source
+from rppg.camera import VideoSource, estimate_fps_from_timestamps, open_video_source, parse_source
+from rppg.webrtc_camera import is_browser_camera_ready
 from rppg.estimator import MeasurementResult, MeasurementSession, PipelineFrameOutput, RPPGPipeline
 from rppg.modes import (
     append_session_history,
@@ -1202,7 +1203,11 @@ def _render_tab_active_consultation(
         patient_panel_ph = st.empty()
 
         # Clear indicator of configured rPPG camera source (independent of Jitsi browser camera)
-        src_desc = "None selected" if selected_source is None else f"{parse_source(selected_source)[1].title()} ({selected_source})"
+        if selected_source is None:
+            src_desc = "None selected"
+        else:
+            _sa, _sk = parse_source(selected_source)
+            src_desc = "Browser Camera (WebRTC)" if _sk == "browser" else f"{_sk.title()} ({_sa})"
         st.caption(
             f"**Selected rPPG Video Source (Sidebar):** `{src_desc}` — Keep **Mute Jitsi Cam** checked when using one physical webcam, or choose Camo Studio / IP Stream / Video File."
         )
@@ -1358,6 +1363,10 @@ def _render_tab_active_consultation(
             camera_error_ph.error("Camera is not capturing frames. Select a valid camera, IP stream, or video file in the sidebar.")
             st.session_state.running = False
             st.session_state.telemed_preview_active = False
+        elif parse_source(selected_source)[1] == "browser" and not is_browser_camera_ready(st.session_state)[0]:
+            camera_error_ph.warning(is_browser_camera_ready(st.session_state)[1])
+            st.session_state.running = False
+            st.session_state.telemed_preview_active = False
         else:
             is_preview_only = bool(st.session_state.telemed_preview_active)
             meas = MeasurementSession(
@@ -1374,7 +1383,9 @@ def _render_tab_active_consultation(
             running_bpms: List[float] = []
             frame_count = 0
             loop_times: Deque[float] = deque(maxlen=60)
-            use_threaded = parse_source(selected_source)[1] in ("camera", "stream")
+            tm_kind = parse_source(selected_source)[1]
+            use_threaded = tm_kind in ("camera", "stream")
+            live_stream_timing = tm_kind in ("camera", "stream", "browser")
             bw_pipe: Optional[RPPGPipeline] = None
             if bw_severity > 0:
                 bw_pipe = RPPGPipeline(
@@ -1386,7 +1397,11 @@ def _render_tab_active_consultation(
                 )
 
             try:
-                with VideoSource(selected_source, threaded=use_threaded) as src, RPPGPipeline(
+                with open_video_source(
+                    selected_source,
+                    threaded=use_threaded,
+                    webrtc_processor=st.session_state.get("browser_webrtc_processor"),
+                ) as src, RPPGPipeline(
                     pulse_refresh_sec=1.0,
                     motion_high_threshold=motion_high_thr,
                     motion_low_threshold=motion_low_thr,
@@ -1400,7 +1415,7 @@ def _render_tab_active_consultation(
                         loop_times.append(time.perf_counter())
                         real_fps = (
                             estimate_fps_from_timestamps(list(loop_times))
-                            if (use_threaded and len(loop_times) >= 5)
+                            if (live_stream_timing and len(loop_times) >= 5)
                             else src.effective_fps
                         )
                         if real_fps is None:

@@ -129,6 +129,8 @@ def collect_rppg_diagnostics(
 ) -> Dict[str, Any]:
     """Collect real runtime diagnostic telemetry across Camera, MediaPipe, ROIs, Signal Processing, and BPM."""
     src_arg, src_kind = parse_source(selected_source) if selected_source is not None else ("None", "none")
+    if src_kind == "browser":
+        src_arg = "Browser Camera (WebRTC)"
     cam_open = bool(src is not None and src.is_open)
     frame_h, frame_w = frame_shape if frame_shape[0] > 0 else (0, 0)
     if (frame_w == 0 or frame_h == 0) and src is not None:

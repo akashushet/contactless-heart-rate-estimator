@@ -13,7 +13,8 @@ import numpy as np
 import streamlit as st
 import streamlit.components.v1 as components
 
-from rppg.camera import VideoSource, estimate_fps_from_timestamps, parse_source
+from rppg.camera import VideoSource, estimate_fps_from_timestamps, open_video_source, parse_source
+from rppg.webrtc_camera import is_browser_camera_ready
 from rppg.elderly.dashboard import render_elderly_dashboard
 from rppg.estimator import MeasurementResult, MeasurementSession, RPPGPipeline, snr_db_to_confidence
 from rppg.fitness import (
@@ -573,10 +574,18 @@ def _render_exercise_recovery_tab(
         if selected_source is None:
             st.error("Select a valid camera, stream, or video in the sidebar.")
             st.session_state.running = False
+        elif parse_source(selected_source)[1] == "browser" and not is_browser_camera_ready(st.session_state)[0]:
+            st.warning(is_browser_camera_ready(st.session_state)[1])
+            st.session_state.running = False
         else:
             is_baseline = stage.startswith("1.")
             src_kind_parsed = parse_source(selected_source)[1]
-            src_label_map = {"camera": "Webcam", "stream": "IP / RTSP Stream", "file": "Uploaded Video"}
+            src_label_map = {
+                "browser": "Browser Camera (WebRTC)",
+                "camera": "Webcam",
+                "stream": "IP / RTSP Stream",
+                "file": "Uploaded Video",
+            }
             st.session_state.fitness_camera_source_type = src_label_map.get(src_kind_parsed, str(src_kind_parsed))
 
             meas = MeasurementSession(target_clean_sec=25.0, max_total_sec=55.0, min_segment_snr_db=min_seg_snr_db)
@@ -603,6 +612,7 @@ def _render_exercise_recovery_tab(
             loop_times: Deque[float] = deque(maxlen=60)
             proc_start_times: Deque[float] = deque(maxlen=60)
             use_threaded = src_kind_parsed in ("camera", "stream")
+            live_stream_timing = src_kind_parsed in ("camera", "stream", "browser")
 
             # Stage 2 recovery uses rolling 10s overlapping windows updated every 2s & fast HR-shift responsiveness
             pipe_kwargs = (
@@ -633,7 +643,11 @@ def _render_exercise_recovery_tab(
                 )
             )
             try:
-                with VideoSource(selected_source, threaded=use_threaded) as src, RPPGPipeline(**pipe_kwargs) as pipe:
+                with open_video_source(
+                    selected_source,
+                    threaded=use_threaded,
+                    webrtc_processor=st.session_state.get("browser_webrtc_processor"),
+                ) as src, RPPGPipeline(**pipe_kwargs) as pipe:
                     for pkt in src.frames():
                         if not st.session_state.running:
                             break
@@ -647,7 +661,7 @@ def _render_exercise_recovery_tab(
 
                         real_fps = (
                             estimate_fps_from_timestamps(list(loop_times))
-                            if (use_threaded and len(loop_times) >= 5)
+                            if (live_stream_timing and len(loop_times) >= 5)
                             else src.effective_fps
                         )
                         proc_fps = (
@@ -1205,14 +1219,23 @@ def _render_resting_baseline_tab(
         if selected_source is None:
             st.error("Select a valid camera, stream, or video in the sidebar.")
             st.session_state.running = False
+        elif parse_source(selected_source)[1] == "browser" and not is_browser_camera_ready(st.session_state)[0]:
+            st.warning(is_browser_camera_ready(st.session_state)[1])
+            st.session_state.running = False
         else:
             meas = MeasurementSession(target_clean_sec=30.0, max_total_sec=60.0, min_segment_snr_db=min_seg_snr_db)
             meas.start()
             last_ui_ts: Optional[float] = None
             loop_times: Deque[float] = deque(maxlen=60)
-            use_threaded = parse_source(selected_source)[1] in ("camera", "stream")
+            rb_kind = parse_source(selected_source)[1]
+            use_threaded = rb_kind in ("camera", "stream")
+            live_stream_timing = rb_kind in ("camera", "stream", "browser")
             try:
-                with VideoSource(selected_source, threaded=use_threaded) as src, RPPGPipeline(
+                with open_video_source(
+                    selected_source,
+                    threaded=use_threaded,
+                    webrtc_processor=st.session_state.get("browser_webrtc_processor"),
+                ) as src, RPPGPipeline(
                     pulse_refresh_sec=1.0,
                     motion_high_threshold=motion_high_thr,
                     motion_low_threshold=motion_low_thr,
@@ -1225,7 +1248,7 @@ def _render_resting_baseline_tab(
                         loop_times.append(time.perf_counter())
                         real_fps = (
                             estimate_fps_from_timestamps(list(loop_times))
-                            if (use_threaded and len(loop_times) >= 5)
+                            if (live_stream_timing and len(loop_times) >= 5)
                             else src.effective_fps
                         )
                         out = pipe.process_frame(pkt.frame, pkt.timestamp)
