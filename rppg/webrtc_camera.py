@@ -13,8 +13,9 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import Any, Deque, Dict, Iterator, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, Iterator, List, Optional, Tuple
 
+import cv2
 import numpy as np
 
 from rppg.camera import BROWSER_WEBCAM_SOURCE, FrameData, estimate_fps_from_timestamps
@@ -76,9 +77,9 @@ def get_browser_media_constraints() -> Dict[str, Any]:
     """Return responsive mobile & desktop browser camera constraints (front camera preferred)."""
     return {
         "video": {
-            "width": {"ideal": 640, "max": 1280},
-            "height": {"ideal": 480, "max": 720},
-            "frameRate": {"ideal": 30, "min": 15},
+            "width": {"ideal": 480, "max": 640},
+            "height": {"ideal": 360, "max": 480},
+            "frameRate": {"ideal": 20, "max": 24, "min": 12},
             "facingMode": "user",
         },
         "audio": False,
@@ -86,11 +87,13 @@ def get_browser_media_constraints() -> Dict[str, Any]:
 
 
 class BrowserCameraProcessor(VideoProcessorBase):
-    """Receives live browser WebRTC frames into a bounded single-latest-frame slot."""
+    """Receives live browser WebRTC frames into a bounded thread-safe frame ring."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_buffer_frames: int = 4, max_ingest_width: int = 480) -> None:
         self._cond = threading.Condition()
         self._latest_packet: Optional[FrameData] = None
+        self._frame_queue: Deque[FrameData] = deque(maxlen=max(1, int(max_buffer_frames)))
+        self._max_ingest_width = int(max_ingest_width) if max_ingest_width > 0 else 0
         self._ended: bool = False
         self._error_message: str = ""
         self._frame_index: int = 0
@@ -135,8 +138,15 @@ class BrowserCameraProcessor(VideoProcessorBase):
         if frame_bgr is None or frame_bgr.size == 0:
             raise ValueError("Received empty browser video frame.")
 
-        arr = np.ascontiguousarray(frame_bgr)
-        h, w = arr.shape[:2]
+        h, w = frame_bgr.shape[:2]
+        if self._max_ingest_width > 0 and w > self._max_ingest_width:
+            new_h = max(1, int(round(h * (self._max_ingest_width / float(w)))))
+            arr = np.ascontiguousarray(
+                cv2.resize(frame_bgr, (self._max_ingest_width, new_h), interpolation=cv2.INTER_AREA)
+            )
+            h, w = arr.shape[:2]
+        else:
+            arr = np.ascontiguousarray(frame_bgr)
         pts_ms = float(pts_sec * 1000.0) if (pts_sec is not None and math.isfinite(pts_sec)) else None
 
         with self._cond:
@@ -155,6 +165,7 @@ class BrowserCameraProcessor(VideoProcessorBase):
                 source_pos_msec=pts_ms,
             )
             self._latest_packet = pkt
+            self._frame_queue.append(pkt)
             self._cond.notify_all()
             return pkt
 
@@ -174,10 +185,11 @@ class BrowserCameraProcessor(VideoProcessorBase):
         return frame
 
     def on_ended(self) -> None:
-        """Release buffered frame and wake any consumers when WebRTC stops or disconnects."""
+        """Release buffered frames and wake any consumers when WebRTC stops or disconnects."""
         with self._cond:
             self._ended = True
             self._latest_packet = None
+            self._frame_queue.clear()
             self._cond.notify_all()
 
     @property
@@ -212,12 +224,15 @@ class BrowserCameraProcessor(VideoProcessorBase):
         *,
         timeout_s: float = 0.25,
     ) -> Optional[FrameData]:
-        """Block up to `timeout_s` for a newer frame_index > last_consumed_index."""
+        """Block up to `timeout_s` for the earliest buffered frame with frame_index > last_consumed_index."""
         deadline = time.perf_counter() + max(0.01, float(timeout_s))
         with self._cond:
             while True:
                 if self._ended:
                     return None
+                for q_pkt in self._frame_queue:
+                    if q_pkt.frame_index > last_consumed_index:
+                        return q_pkt
                 pkt = self._latest_packet
                 if pkt is not None and pkt.frame_index > last_consumed_index:
                     return pkt
@@ -236,7 +251,7 @@ class BrowserCameraSource:
         self,
         processor: Optional[BrowserCameraProcessor],
         *,
-        wait_timeout_s: float = 8.0,
+        wait_timeout_s: float = 20.0,
     ) -> None:
         self.processor = processor
         self.wait_timeout_s = max(1.0, float(wait_timeout_s))
@@ -423,3 +438,223 @@ def render_browser_camera_panel(
             )
 
     return proc
+
+
+@dataclass(frozen=True)
+class ProcessedFrameEvent:
+    """One completed rPPG frame package produced asynchronously from live capture."""
+
+    pkt: FrameData
+    out: Any
+    real_fps: Optional[float]
+    proc_fps: Optional[float]
+
+
+class AsyncRPPGRunner:
+    """Runs RPPGPipeline processing in a dedicated worker thread decoupled from capture & UI."""
+
+    def __init__(
+        self,
+        src: Any,
+        pipeline: Any,
+        *,
+        max_process_fps: Optional[float] = 18.0,
+        max_queue_events: int = 64,
+    ) -> None:
+        self._src = src
+        self._pipeline = pipeline
+        self._max_process_fps = float(max_process_fps) if (max_process_fps and max_process_fps > 0) else None
+        self._cond = threading.Condition()
+        self._events: Deque[ProcessedFrameEvent] = deque(maxlen=max(4, int(max_queue_events)))
+        self._stop_event = threading.Event()
+        self._done = False
+        self._error: Optional[BaseException] = None
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> "AsyncRPPGRunner":
+        if self._thread is not None:
+            return self
+        self._stop_event.clear()
+        self._done = False
+        self._error = None
+        self._thread = threading.Thread(
+            target=self._worker_loop,
+            name="pulse-rppg-worker",
+            daemon=True,
+        )
+        self._thread.start()
+        return self
+
+    def stop(self, timeout_s: float = 1.5) -> None:
+        self._stop_event.set()
+        with self._cond:
+            self._cond.notify_all()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=timeout_s)
+
+    def _worker_loop(self) -> None:
+        live_stream_timing = getattr(self._src, "source_kind", "") in ("camera", "stream", "browser")
+        loop_perf: Deque[float] = deque(maxlen=60)
+        proc_perf: Deque[float] = deque(maxlen=60)
+        last_proc_wall: Optional[float] = None
+        min_dt = (1.0 / self._max_process_fps) if self._max_process_fps else 0.0
+
+        try:
+            for pkt in self._src.frames():
+                if self._stop_event.is_set():
+                    break
+
+                now_wall = time.perf_counter()
+                if min_dt > 0.0 and last_proc_wall is not None and (now_wall - last_proc_wall) < min_dt:
+                    time.sleep(0.001)
+                    continue
+
+                loop_perf.append(now_wall)
+                real_fps = (
+                    estimate_fps_from_timestamps(list(loop_perf))
+                    if (live_stream_timing and len(loop_perf) >= 5)
+                    else self._src.effective_fps
+                )
+                if real_fps is None:
+                    real_fps = self._src.effective_fps
+
+                out = self._pipeline.process_frame(pkt.frame, pkt.timestamp)
+                done_wall = time.perf_counter()
+                last_proc_wall = done_wall
+                proc_perf.append(done_wall)
+                proc_fps = (
+                    estimate_fps_from_timestamps(list(proc_perf))
+                    if len(proc_perf) >= 5
+                    else real_fps
+                )
+
+                ev = ProcessedFrameEvent(
+                    pkt=pkt,
+                    out=out,
+                    real_fps=real_fps,
+                    proc_fps=proc_fps,
+                )
+                with self._cond:
+                    self._events.append(ev)
+                    self._cond.notify_all()
+
+                # Yield GIL briefly so WebRTC asyncio/aiortc track encoding never starves
+                time.sleep(0.002)
+        except BaseException as exc:
+            if not self._stop_event.is_set():
+                with self._cond:
+                    self._error = exc
+        finally:
+            with self._cond:
+                self._done = True
+                self._cond.notify_all()
+
+    def iter_events(self, is_running_fn: Callable[[], bool], *, poll_timeout_s: float = 0.12) -> Iterator[ProcessedFrameEvent]:
+        """Yield buffered ProcessedFrameEvent batches smoothly on the calling UI thread."""
+        self.start()
+        try:
+            while True:
+                if not is_running_fn():
+                    break
+                batch: List[ProcessedFrameEvent] = []
+                err: Optional[BaseException] = None
+                done = False
+                with self._cond:
+                    if not self._events and not self._done:
+                        self._cond.wait(timeout=poll_timeout_s)
+                    while self._events:
+                        batch.append(self._events.popleft())
+                    err = self._error
+                    done = self._done
+
+                for ev in batch:
+                    if not is_running_fn():
+                        return
+                    yield ev
+
+                if err is not None:
+                    raise err
+                if done:
+                    break
+        finally:
+            self.stop()
+
+
+def iter_pipeline_outputs(
+    src: Any,
+    pipeline: Any,
+    *,
+    is_running_fn: Callable[[], bool],
+    sleep_for_file: bool = True,
+    max_browser_process_fps: float = 18.0,
+) -> Iterator[ProcessedFrameEvent]:
+    """Yield processed rPPG events using async worker isolation for browser WebRTC streams."""
+    src_kind = str(getattr(src, "source_kind", ""))
+    if src_kind == "browser":
+        runner = AsyncRPPGRunner(src, pipeline, max_process_fps=max_browser_process_fps)
+        yield from runner.iter_events(is_running_fn)
+        return
+
+    live_stream_timing = src_kind in ("camera", "stream")
+    loop_perf: Deque[float] = deque(maxlen=60)
+    proc_perf: Deque[float] = deque(maxlen=60)
+    for pkt in src.frames():
+        if not is_running_fn():
+            break
+        loop_perf.append(time.perf_counter())
+        real_fps = (
+            estimate_fps_from_timestamps(list(loop_perf))
+            if (live_stream_timing and len(loop_perf) >= 5)
+            else src.effective_fps
+        )
+        if real_fps is None:
+            real_fps = src.effective_fps
+        out = pipeline.process_frame(pkt.frame, pkt.timestamp)
+        proc_perf.append(time.perf_counter())
+        proc_fps = estimate_fps_from_timestamps(list(proc_perf)) if len(proc_perf) >= 5 else real_fps
+        yield ProcessedFrameEvent(pkt=pkt, out=out, real_fps=real_fps, proc_fps=proc_fps)
+        if sleep_for_file and src_kind == "file":
+            eff = src.effective_fps or 25.0
+            time.sleep(min(0.04, 0.5 / eff))
+
+
+def render_live_overlay_frame(
+    video_placeholder: Any,
+    frame_bgr: np.ndarray,
+    out: Any,
+    *,
+    fps: Optional[float],
+    is_browser: bool,
+    last_preview_ts: Optional[float],
+    draw_overlay_fn: Callable[..., np.ndarray],
+    extra_overlay_fn: Optional[Callable[[np.ndarray, Any], np.ndarray]] = None,
+    max_preview_fps: float = 7.5,
+    max_preview_width: int = 480,
+) -> Optional[float]:
+    """Render live annotated overlay while throttling & JPEG-compressing browser WebSocket updates."""
+    ts = float(getattr(out, "timestamp_s", 0.0))
+    if is_browser and last_preview_ts is not None:
+        dt = ts - float(last_preview_ts)
+        if 0.0 <= dt < (1.0 / max(1.0, float(max_preview_fps))):
+            return last_preview_ts
+
+    vis_rgb = draw_overlay_fn(frame_bgr, out, fps=fps)
+    if extra_overlay_fn is not None:
+        vis_rgb = extra_overlay_fn(vis_rgb, out)
+
+    if not is_browser:
+        video_placeholder.image(vis_rgb, channels="RGB", use_container_width=True)
+        return ts
+
+    h, w = vis_rgb.shape[:2]
+    if max_preview_width > 0 and w > max_preview_width:
+        nh = max(1, int(round(h * (max_preview_width / float(w)))))
+        vis_rgb = cv2.resize(vis_rgb, (max_preview_width, nh), interpolation=cv2.INTER_AREA)
+
+    vis_bgr = cv2.cvtColor(vis_rgb, cv2.COLOR_RGB2BGR)
+    ok, enc = cv2.imencode(".jpg", vis_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+    if ok:
+        video_placeholder.image(bytes(enc.tobytes()), use_container_width=True)
+    else:  # pragma: no cover - defensive fallback
+        video_placeholder.image(vis_rgb, channels="RGB", use_container_width=True)
+    return ts

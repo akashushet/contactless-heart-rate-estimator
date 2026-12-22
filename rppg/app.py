@@ -32,7 +32,12 @@ from rppg.camera import (
     open_video_source,
     parse_source,
 )
-from rppg.webrtc_camera import is_browser_camera_ready, render_browser_camera_panel
+from rppg.webrtc_camera import (
+    is_browser_camera_ready,
+    iter_pipeline_outputs,
+    render_browser_camera_panel,
+    render_live_overlay_frame,
+)
 from rppg.estimator import (
     MeasurementResult,
     MeasurementSession,
@@ -882,7 +887,7 @@ def _run_capture_and_session(
         meas_session.start()
 
     last_ui_ts: Optional[float] = None
-    loop_perf_times: Deque[float] = deque(maxlen=60)
+    last_preview_ts: Optional[float] = None
     src_kind = parse_source(selected_source)[1]
     use_threaded = src_kind in ("camera", "stream")
     live_stream_timing = src_kind in ("camera", "stream", "browser")
@@ -905,23 +910,26 @@ def _run_capture_and_session(
             motion_low_threshold=motion_low_thr,
             max_jump_bpm_per_sec=max_jump_bpm_per_sec,
             landmark_detect_width=480,
+            detect_interval_s=0.25,
         ) as pipeline:
-            for pkt in src.frames():
-                if not st.session_state.running:
-                    break
-
-                loop_perf_times.append(time.perf_counter())
-                real_fps = (
-                    estimate_fps_from_timestamps(list(loop_perf_times))
-                    if (live_stream_timing and len(loop_perf_times) >= 5)
-                    else src.effective_fps
+            for ev in iter_pipeline_outputs(
+                src,
+                pipeline,
+                is_running_fn=lambda: bool(st.session_state.running),
+                sleep_for_file=True,
+            ):
+                pkt = ev.pkt
+                out = ev.out
+                real_fps = ev.real_fps
+                last_preview_ts = render_live_overlay_frame(
+                    video_placeholder,
+                    pkt.frame,
+                    out,
+                    fps=real_fps,
+                    is_browser=(src_kind == "browser"),
+                    last_preview_ts=last_preview_ts,
+                    draw_overlay_fn=draw_roi_overlay,
                 )
-                if real_fps is None:
-                    real_fps = src.effective_fps
-
-                out = pipeline.process_frame(pkt.frame, pkt.timestamp)
-                rgb_vis = draw_roi_overlay(pkt.frame, out, fps=real_fps)
-                video_placeholder.image(rgb_vis, channels="RGB", use_container_width=True)
 
                 if recorder.active:
                     recorder.record(out)
@@ -1039,10 +1047,6 @@ def _run_capture_and_session(
                     )
                     plot_placeholder.pyplot(fig, use_container_width=True)
                     plt.close(fig)
-
-                if src.source_kind == "file":
-                    eff = src.effective_fps or 25.0
-                    time.sleep(min(0.04, 0.5 / eff))
 
             if meas_session.state in ("settling", "measuring"):
                 recorder.stop()

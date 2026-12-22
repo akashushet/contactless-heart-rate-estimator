@@ -808,12 +808,16 @@ class RPPGPipeline:
         motion_low_threshold: Optional[float] = None,
         max_jump_bpm_per_sec: float = 8.0,
         landmark_detect_width: Optional[int] = 480,
+        detect_interval_s: float = 0.25,
         low_hz: float = DEFAULT_LOW_HZ,
         high_hz: float = DEFAULT_HIGH_HZ,
         use_quality_weighted_roi: bool = True,
         min_good_confidence: float = 0.35,
     ) -> None:
-        self.roi_extractor = FaceROIExtractor(landmark_detect_width=landmark_detect_width)
+        self.roi_extractor = FaceROIExtractor(
+            landmark_detect_width=landmark_detect_width,
+            detect_interval_s=detect_interval_s,
+        )
         self.estimator = HeartRateEstimator(
             window_sec=window_sec,
             dim_window_sec=dim_window_sec,

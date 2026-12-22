@@ -19,7 +19,11 @@ import numpy as np
 import streamlit as st
 
 from rppg.camera import VideoSource, estimate_fps_from_timestamps, open_video_source, parse_source
-from rppg.webrtc_camera import is_browser_camera_ready
+from rppg.webrtc_camera import (
+    is_browser_camera_ready,
+    iter_pipeline_outputs,
+    render_live_overlay_frame,
+)
 from rppg.estimator import MeasurementResult, MeasurementSession, PipelineFrameOutput, RPPGPipeline
 from rppg.modes import (
     append_session_history,
@@ -1378,14 +1382,13 @@ def _render_tab_active_consultation(
                 meas.start()
 
             last_ui_ts: Optional[float] = None
+            last_preview_ts_tm: Optional[float] = None
             last_bw_ts: Optional[float] = None
             last_bw_out: Optional[PipelineFrameOutput] = None
             running_bpms: List[float] = []
             frame_count = 0
-            loop_times: Deque[float] = deque(maxlen=60)
             tm_kind = parse_source(selected_source)[1]
             use_threaded = tm_kind in ("camera", "stream")
-            live_stream_timing = tm_kind in ("camera", "stream", "browser")
             bw_pipe: Optional[RPPGPipeline] = None
             if bw_severity > 0:
                 bw_pipe = RPPGPipeline(
@@ -1394,6 +1397,7 @@ def _render_tab_active_consultation(
                     motion_low_threshold=motion_low_thr,
                     max_jump_bpm_per_sec=max_jump_bpm_per_sec,
                     landmark_detect_width=480,
+                    detect_interval_s=0.25,
                 )
 
             try:
@@ -1407,21 +1411,18 @@ def _render_tab_active_consultation(
                     motion_low_threshold=motion_low_thr,
                     max_jump_bpm_per_sec=max_jump_bpm_per_sec,
                     landmark_detect_width=480,
+                    detect_interval_s=0.25,
                 ) as base_pipe:
-                    for pkt in src.frames():
-                        if not st.session_state.running:
-                            break
+                    for ev in iter_pipeline_outputs(
+                        src,
+                        base_pipe,
+                        is_running_fn=lambda: bool(st.session_state.running),
+                        sleep_for_file=False,
+                    ):
+                        pkt = ev.pkt
+                        out = ev.out
+                        real_fps = ev.real_fps
                         frame_count += 1
-                        loop_times.append(time.perf_counter())
-                        real_fps = (
-                            estimate_fps_from_timestamps(list(loop_times))
-                            if (live_stream_timing and len(loop_times) >= 5)
-                            else src.effective_fps
-                        )
-                        if real_fps is None:
-                            real_fps = src.effective_fps
-
-                        out = base_pipe.process_frame(pkt.frame, pkt.timestamp)
                         display_frame = pkt.frame
                         if bw_severity > 0 and bw_pipe is not None:
                             if last_bw_ts is None or (pkt.timestamp - last_bw_ts) >= (1.0 / max(sim_fps, 1.0)):
@@ -1431,10 +1432,16 @@ def _render_tab_active_consultation(
                                 display_frame = deg_bgr
 
                         if show_local_overlay:
-                            vis = draw_overlay_fn(display_frame, out, fps=real_fps)
-                            if show_roi_debug:
-                                vis = draw_debug_roi_rectangles(vis, out)
-                            video_ph.image(vis, channels="RGB", use_container_width=True)
+                            last_preview_ts_tm = render_live_overlay_frame(
+                                video_ph,
+                                display_frame,
+                                out,
+                                fps=real_fps,
+                                is_browser=(tm_kind == "browser"),
+                                last_preview_ts=last_preview_ts_tm,
+                                draw_overlay_fn=draw_overlay_fn,
+                                extra_overlay_fn=(draw_debug_roi_rectangles if show_roi_debug else None),
+                            )
                         else:
                             video_ph.info("Local video preview hidden. rPPG pipeline continues running silently.")
 

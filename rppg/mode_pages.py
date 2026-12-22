@@ -14,7 +14,11 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from rppg.camera import VideoSource, estimate_fps_from_timestamps, open_video_source, parse_source
-from rppg.webrtc_camera import is_browser_camera_ready
+from rppg.webrtc_camera import (
+    is_browser_camera_ready,
+    iter_pipeline_outputs,
+    render_live_overlay_frame,
+)
 from rppg.elderly.dashboard import render_elderly_dashboard
 from rppg.estimator import MeasurementResult, MeasurementSession, RPPGPipeline, snr_db_to_confidence
 from rppg.fitness import (
@@ -643,34 +647,36 @@ def _render_exercise_recovery_tab(
                 )
             )
             try:
+                last_preview_ts: Optional[float] = None
                 with open_video_source(
                     selected_source,
                     threaded=use_threaded,
                     webrtc_processor=st.session_state.get("browser_webrtc_processor"),
                 ) as src, RPPGPipeline(**pipe_kwargs) as pipe:
-                    for pkt in src.frames():
-                        if not st.session_state.running:
-                            break
+                    for ev in iter_pipeline_outputs(
+                        src,
+                        pipe,
+                        is_running_fn=lambda: bool(
+                            st.session_state.running and st.session_state.get("fitness_running_owner") == "recovery"
+                        ),
+                        sleep_for_file=True,
+                    ):
+                        pkt = ev.pkt
+                        out = ev.out
+                        real_fps = ev.real_fps
+                        proc_fps = ev.proc_fps
                         frames_collected += 1
                         if first_pkt_ts is None:
                             first_pkt_ts = float(pkt.timestamp)
-                        now_mono = time.perf_counter()
-                        loop_times.append(now_mono)
-                        out = pipe.process_frame(pkt.frame, pkt.timestamp)
-                        proc_start_times.append(time.perf_counter())
-
-                        real_fps = (
-                            estimate_fps_from_timestamps(list(loop_times))
-                            if (live_stream_timing and len(loop_times) >= 5)
-                            else src.effective_fps
+                        last_preview_ts = render_live_overlay_frame(
+                            video_ph,
+                            pkt.frame,
+                            out,
+                            fps=real_fps,
+                            is_browser=(fit_kind == "browser"),
+                            last_preview_ts=last_preview_ts,
+                            draw_overlay_fn=draw_overlay_fn,
                         )
-                        proc_fps = (
-                            estimate_fps_from_timestamps(list(proc_start_times))
-                            if len(proc_start_times) >= 5
-                            else real_fps
-                        )
-                        vis = draw_overlay_fn(pkt.frame, out, fps=real_fps)
-                        video_ph.image(vis, channels="RGB", use_container_width=True)
 
                         if is_baseline:
                             m_state = meas.update(out)
@@ -901,9 +907,6 @@ def _render_exercise_recovery_tab(
                             )
                             st.session_state.fitness_last_tech_debug = tech_snap
                             _render_tech_debug_panel(tech_debug_ph, tech_snap)
-
-                        if src.source_kind == "file":
-                            time.sleep(min(0.04, 0.5 / (src.effective_fps or 25.0)))
             except Exception as exc:
                 st.error(f"Camera / Stream disconnected or unreadable: {exc}. Check source settings and retry safely.")
             finally:
@@ -1226,10 +1229,9 @@ def _render_resting_baseline_tab(
             meas = MeasurementSession(target_clean_sec=30.0, max_total_sec=60.0, min_segment_snr_db=min_seg_snr_db)
             meas.start()
             last_ui_ts: Optional[float] = None
-            loop_times: Deque[float] = deque(maxlen=60)
+            last_preview_ts_rb: Optional[float] = None
             rb_kind = parse_source(selected_source)[1]
             use_threaded = rb_kind in ("camera", "stream")
-            live_stream_timing = rb_kind in ("camera", "stream", "browser")
             try:
                 with open_video_source(
                     selected_source,
@@ -1241,19 +1243,28 @@ def _render_resting_baseline_tab(
                     motion_low_threshold=motion_low_thr,
                     max_jump_bpm_per_sec=max_jump_bpm_per_sec,
                     landmark_detect_width=480,
+                    detect_interval_s=0.25,
                 ) as pipe:
-                    for pkt in src.frames():
-                        if not st.session_state.running or st.session_state.get("fitness_running_owner") != "baseline":
-                            break
-                        loop_times.append(time.perf_counter())
-                        real_fps = (
-                            estimate_fps_from_timestamps(list(loop_times))
-                            if (live_stream_timing and len(loop_times) >= 5)
-                            else src.effective_fps
+                    for ev in iter_pipeline_outputs(
+                        src,
+                        pipe,
+                        is_running_fn=lambda: bool(
+                            st.session_state.running and st.session_state.get("fitness_running_owner") == "baseline"
+                        ),
+                        sleep_for_file=True,
+                    ):
+                        pkt = ev.pkt
+                        out = ev.out
+                        real_fps = ev.real_fps
+                        last_preview_ts_rb = render_live_overlay_frame(
+                            video_ph,
+                            pkt.frame,
+                            out,
+                            fps=real_fps,
+                            is_browser=(rb_kind == "browser"),
+                            last_preview_ts=last_preview_ts_rb,
+                            draw_overlay_fn=draw_overlay_fn,
                         )
-                        out = pipe.process_frame(pkt.frame, pkt.timestamp)
-                        vis = draw_overlay_fn(pkt.frame, out, fps=real_fps)
-                        video_ph.image(vis, channels="RGB", use_container_width=True)
 
                         m_state = meas.update(out)
                         if m_state in ("completed", "failed"):

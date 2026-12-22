@@ -611,11 +611,21 @@ class FaceROIExtractor:
         min_detection_confidence: float = 0.5,
         min_tracking_confidence: float = 0.5,
         landmark_detect_width: Optional[int] = 480,
+        detect_interval_s: float = 0.0,
+        haar_fallback_interval_s: float = 0.5,
     ) -> None:
         self._min_det_conf = min_detection_confidence
         self._min_trk_conf = min_tracking_confidence
         self.landmark_detect_width = int(landmark_detect_width) if landmark_detect_width is not None else None
+        self.detect_interval_s = max(0.0, float(detect_interval_s))
+        self.haar_fallback_interval_s = max(0.0, float(haar_fallback_interval_s))
         self._prev_landmarks_px: Optional[np.ndarray] = None
+        self._prev_gray_small: Optional[np.ndarray] = None
+        self._prev_gray_scale: float = 1.0
+        self._last_detect_ts: Optional[float] = None
+        self._last_haar_ts: Optional[float] = None
+        self._last_num_faces: int = 0
+        self._last_det_backend: str = "mediapipe"
 
         self._backend: str
         self._solutions_mesh = None
@@ -673,11 +683,106 @@ class FaceROIExtractor:
             self._solutions_mesh.close()
             self._solutions_mesh = None
         self._prev_landmarks_px = None
+        self._prev_gray_small = None
+        self._last_detect_ts = None
+        self._last_haar_ts = None
+        self._last_num_faces = 0
         self._shared_landmarker = None
 
     def reset_tracking(self) -> None:
         """Reset previous-frame landmark state (e.g. when switching video sources)."""
         self._prev_landmarks_px = None
+        self._prev_gray_small = None
+        self._last_detect_ts = None
+        self._last_haar_ts = None
+        self._last_num_faces = 0
+
+    def _prepare_track_gray(self, frame_bgr: np.ndarray) -> Tuple[np.ndarray, float]:
+        """Downscale BGR frame to compact grayscale (<= 320px wide) for fast LK tracking."""
+        height, width = frame_bgr.shape[:2]
+        gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+        if width > 320:
+            scale = 320.0 / float(width)
+            small = cv2.resize(
+                gray,
+                (320, max(1, int(round(height * scale)))),
+                interpolation=cv2.INTER_AREA,
+            )
+            return small, scale
+        return gray, 1.0
+
+    def _track_landmarks_between_detections(
+        self,
+        frame_bgr: np.ndarray,
+        timestamp_s: Optional[float],
+    ) -> Optional[np.ndarray]:
+        """Track rigid facial keypoints via sparse Lucas-Kanade flow between MediaPipe runs."""
+        if self.detect_interval_s <= 0.0 or timestamp_s is None or not math.isfinite(timestamp_s):
+            return None
+
+        gray_small, scale = self._prepare_track_gray(frame_bgr)
+        prev_gray = self._prev_gray_small
+        prev_lms = self._prev_landmarks_px
+        self._prev_gray_small = gray_small
+        self._prev_gray_scale = scale
+
+        if (
+            prev_gray is None
+            or prev_lms is None
+            or prev_gray.shape != gray_small.shape
+            or self._last_detect_ts is None
+            or self._last_num_faces != 1
+        ):
+            return None
+
+        dt = float(timestamp_s) - float(self._last_detect_ts)
+        if dt < 0.0 or dt >= self.detect_interval_s:
+            return None
+
+        idx = list(MOTION_LANDMARK_INDICES)
+        pts_prev = (prev_lms[idx] * scale).astype(np.float32).reshape(-1, 1, 2)
+        pts_next, status, err = cv2.calcOpticalFlowPyrLK(
+            prev_gray,
+            gray_small,
+            pts_prev,
+            None,
+            winSize=(15, 15),
+            maxLevel=2,
+            criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 15, 0.03),
+        )
+        if pts_next is None or status is None:
+            return None
+
+        good_mask = status.reshape(-1) == 1
+        if err is not None:
+            good_mask &= np.isfinite(err.reshape(-1)) & (err.reshape(-1) < 18.0)
+        if int(np.count_nonzero(good_mask)) < 5:
+            return None
+
+        disp_full = (pts_next.reshape(-1, 2)[good_mask] - pts_prev.reshape(-1, 2)[good_mask]) / float(scale)
+        dx = float(np.median(disp_full[:, 0]))
+        dy = float(np.median(disp_full[:, 1]))
+        step_mag = float(math.hypot(dx, dy))
+
+        face_w = max(compute_face_width(prev_lms), 30.0)
+        if step_mag > 0.15 * face_w:
+            return None
+
+        # Reject non-rigid flow breakdown (e.g., sudden occlusion or scene cut)
+        resid = np.linalg.norm(disp_full - np.array([dx, dy], dtype=np.float32), axis=1)
+        if float(np.median(resid)) > max(3.5, 0.04 * face_w):
+            return None
+
+        tracked = prev_lms + np.array([dx, dy], dtype=np.float32)
+        h, w = frame_bgr.shape[:2]
+        cx = float(np.mean(tracked[idx, 0]))
+        cy = float(np.mean(tracked[idx, 1]))
+        if not (0.0 <= cx < float(w) and 0.0 <= cy < float(h)):
+            return None
+
+        tracked[:, 0] = np.clip(tracked[:, 0], 0.0, max(0.0, float(w - 1)))
+        tracked[:, 1] = np.clip(tracked[:, 1], 0.0, max(0.0, float(h - 1)))
+        return tracked.astype(np.float32)
 
     def _prepare_detect_rgb(self, frame_bgr: np.ndarray) -> np.ndarray:
         """Downscale to landmark_detect_width (preserving aspect) and convert BGR->RGB."""
@@ -688,6 +793,14 @@ class FaceROIExtractor:
             small_bgr = cv2.resize(frame_bgr, (target_w, target_h), interpolation=cv2.INTER_AREA)
             return cv2.cvtColor(small_bgr, cv2.COLOR_BGR2RGB)
         return cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+
+    def _can_run_haar_fallback(self, timestamp_s: Optional[float]) -> bool:
+        if self.haar_fallback_interval_s <= 0.0 or timestamp_s is None or not math.isfinite(timestamp_s):
+            return True
+        if self._last_haar_ts is None or (float(timestamp_s) - float(self._last_haar_ts)) >= self.haar_fallback_interval_s:
+            self._last_haar_ts = float(timestamp_s)
+            return True
+        return False
 
     def _detect_landmarks(
         self,
@@ -706,9 +819,10 @@ class FaceROIExtractor:
                     for f in res.multi_face_landmarks
                 ]
                 return select_primary_face(faces, (height, width)), len(faces), "mediapipe"
-            fb_lms, fb_cnt = _detect_opencv_fallback_landmarks(frame_bgr)
-            if fb_lms is not None:
-                return fb_lms, fb_cnt, "opencv_haar_fallback"
+            if self._can_run_haar_fallback(timestamp_s):
+                fb_lms, fb_cnt = _detect_opencv_fallback_landmarks(frame_bgr)
+                if fb_lms is not None:
+                    return fb_lms, fb_cnt, "opencv_haar_fallback"
             return None, 0, "none"
 
         if self._shared_landmarker is None:
@@ -722,9 +836,10 @@ class FaceROIExtractor:
             ]
             return select_primary_face(faces, (height, width)), len(faces), "mediapipe"
 
-        fb_lms, fb_cnt = _detect_opencv_fallback_landmarks(frame_bgr)
-        if fb_lms is not None:
-            return fb_lms, fb_cnt, "opencv_haar_fallback"
+        if self._can_run_haar_fallback(timestamp_s):
+            fb_lms, fb_cnt = _detect_opencv_fallback_landmarks(frame_bgr)
+            if fb_lms is not None:
+                return fb_lms, fb_cnt, "opencv_haar_fallback"
         return None, 0, "none"
 
     def process_frame(
@@ -737,7 +852,18 @@ class FaceROIExtractor:
         if frame_bgr is None or frame_bgr.size == 0:
             raise ValueError("Input frame is empty.")
 
-        landmarks_px, num_faces, det_backend = self._detect_landmarks(frame_bgr, timestamp_s=timestamp_s)
+        tracked_lms = self._track_landmarks_between_detections(frame_bgr, timestamp_s=timestamp_s)
+        if tracked_lms is not None:
+            landmarks_px = tracked_lms
+            num_faces = max(1, int(self._last_num_faces))
+            det_backend = f"{self._last_det_backend}_lk"
+        else:
+            landmarks_px, num_faces, det_backend = self._detect_landmarks(frame_bgr, timestamp_s=timestamp_s)
+            if timestamp_s is not None and math.isfinite(timestamp_s):
+                self._last_detect_ts = float(timestamp_s)
+            self._last_num_faces = int(num_faces)
+            self._last_det_backend = str(det_backend)
+
         if landmarks_px is None:
             self._prev_landmarks_px = None
             return FrameROIResult(
